@@ -8,6 +8,8 @@
 [![npm](https://img.shields.io/npm/v/@qualflare/cli?logo=npm)](https://www.npmjs.com/package/@qualflare/cli)
 [![Docker](https://img.shields.io/docker/v/qualflare/qf?logo=docker&label=docker&sort=semver)](https://hub.docker.com/r/qualflare/qf)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Phare badge](https://img.shields.io/endpoint?url=https%3A%2F%2Fstatus.qualflare.com%2Fshield-badges%2Fstatus.json&style=flat)](https://status.qualflare.com)
+[![Phare badge](https://img.shields.io/endpoint?url=https%3A%2F%2Fstatus.qualflare.com%2Fshield-badges%2Favailability.json&style=flat)](https://status.qualflare.com)
 
 Upload test results to [Qualflare](https://qualflare.com) from any CI pipeline or local machine. Supports 24 testing frameworks with automatic format detection.
 
