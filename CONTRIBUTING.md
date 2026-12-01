@@ -31,6 +31,17 @@ make security
 make build-all
 ```
 
+### Flutter parser fixture
+
+CI pins Flutter 3.50.1 and installs `examples/flutter-project/pubspec.lock` with
+`flutter pub get --enforce-lockfile`. Run fixture tests with `--no-pub` so they
+cannot resolve dependencies again outside that locked install.
+
+When upgrading Flutter, update the CI SDK version and regenerate the lockfile
+with that same SDK using `flutter pub get` in `examples/flutter-project`.
+Commit both changes together. The fixture intentionally includes a failed test,
+a skipped test, and a retry; the parser assertions in CI verify those results.
+
 ## Making Changes
 
 1. **Fork** the repository and create a feature branch:

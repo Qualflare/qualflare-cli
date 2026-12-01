@@ -187,6 +187,7 @@ jobs:
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: '3.50.1'
 
       # The fixture fails one test on purpose (and retries another), so flutter test
       # exits non-zero; what matters is that it wrote a results file.
@@ -194,8 +195,8 @@ jobs:
         working-directory: examples/flutter-project
         run: |
           set -euo pipefail
-          flutter pub get
-          flutter test --file-reporter json:flutter-results.json || true
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub --file-reporter json:flutter-results.json || true
           test -s flutter-results.json
 
       - name: Parse the results with qf
