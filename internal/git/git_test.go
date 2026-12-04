@@ -79,3 +79,38 @@ func TestDetect_outsideRepo(t *testing.T) {
 		t.Errorf("DetectCommit = %q outside repo; want empty", got)
 	}
 }
+
+func TestCommitMessage(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "git", "init", "-b", "main", dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	cmd = exec.CommandContext(t.Context(), "git", "-C", dir, "commit", "--allow-empty", "-m", "fix: subject", "-m", "the body")
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test.com",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test.com",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+
+	orig, _ := os.Getwd()
+	defer os.Chdir(orig) //nolint:errcheck
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	if got, want := CommitMessage(ctx, DetectCommit(ctx)), "fix: subject\n\nthe body"; got != want {
+		t.Errorf("CommitMessage = %q, want %q", got, want)
+	}
+	for _, sha := range []string{"", "0000000000000000000000000000000000000000", "--output=x"} {
+		if got := CommitMessage(ctx, sha); got != "" {
+			t.Errorf("CommitMessage(%q) = %q, want empty", sha, got)
+		}
+	}
+}

@@ -1030,15 +1030,16 @@ func (s *ReportService) createReport(testSuites []domain.Suite, framework domain
 	}
 
 	return &domain.Launch{
-		Framework:   string(framework),
-		Platform:    s.config.GetPlatform(),
-		OS:          fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		Browser:     launchProps["browser"],
-		Environment: s.config.GetEnvironment(),
-		Language:    s.config.GetLanguage(),
-		Milestone:   s.config.GetMilestone(),
-		Branch:      s.config.GetBranch(),
-		Commit:      s.config.GetCommit(),
+		Framework:     string(framework),
+		Platform:      s.config.GetPlatform(),
+		OS:            fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
+		Browser:       launchProps["browser"],
+		Environment:   s.config.GetEnvironment(),
+		Language:      s.config.GetLanguage(),
+		Milestone:     s.config.GetMilestone(),
+		Branch:        s.config.GetBranch(),
+		Commit:        s.config.GetCommit(),
+		CommitMessage: s.config.GetCommitMessage(),
 
 		CIProvider:    ci.provider,
 		CIBuildNumber: ci.buildNumber,

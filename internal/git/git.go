@@ -36,3 +36,13 @@ func run(ctx context.Context, args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+// CommitMessage returns the full message of the commit sha, or "" on any error
+// (not a repo, unknown commit, git missing, timeout).
+func CommitMessage(ctx context.Context, sha string) string {
+	// A sha read from the environment must not be parsed by git as an option.
+	if sha == "" || strings.HasPrefix(sha, "-") {
+		return ""
+	}
+	return run(ctx, "log", "-1", "--format=%B", sha)
+}

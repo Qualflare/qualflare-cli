@@ -65,6 +65,8 @@ type Config struct {
 	// Git information
 	Branch string
 	Commit string
+	// CommitMessage is the full message of Commit; the server keeps its first line.
+	CommitMessage string
 
 	// Retry settings
 	RetryMax       int
@@ -248,7 +250,7 @@ func envBool(dst *bool, key string) {
 // already supply them. It shells out to `git`, so it is invoked explicitly by the
 // `collect` path rather than on every CLI invocation (BUG-39).
 func (c *Config) DetectGit() {
-	if c.Branch != "" && c.Commit != "" {
+	if c.Branch != "" && c.Commit != "" && c.CommitMessage != "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -258,6 +260,11 @@ func (c *Config) DetectGit() {
 	}
 	if c.Commit == "" {
 		c.Commit = git.DetectCommit(ctx)
+	}
+	if c.CommitMessage == "" {
+		c.CommitMessage = detectCommitMessage(os.Getenv, os.ReadFile, func(sha string) string {
+			return git.CommitMessage(ctx, sha)
+		}, c.Commit)
 	}
 }
 
@@ -432,6 +439,11 @@ func (c *Config) GetBranch() string {
 // GetCommit returns the git commit
 func (c *Config) GetCommit() string {
 	return c.Commit
+}
+
+// GetCommitMessage returns the full message of the git commit, or "" when unknown
+func (c *Config) GetCommitMessage() string {
+	return c.CommitMessage
 }
 
 // GetRetryConfig returns retry configuration

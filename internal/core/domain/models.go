@@ -292,6 +292,8 @@ type Launch struct {
 	// Git information
 	Branch string `json:"branch,omitempty"`
 	Commit string `json:"commit,omitempty"`
+	// CommitMessage is the commit message; the server stores its first line as the launch subject.
+	CommitMessage string `json:"commitMessage,omitempty"`
 
 	// Environment, language and milestone
 	Environment string `json:"environment,omitempty"`
