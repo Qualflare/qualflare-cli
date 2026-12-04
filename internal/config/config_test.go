@@ -243,14 +243,29 @@ func TestAccessorsReflectConfig(t *testing.T) {
 }
 
 // TestDetectGit_SkipsWhenAlreadySet: git detection shells out, so the collect path must
-// not pay for it when CI env vars already supplied both values (BUG-39).
+// not pay for it when CI env vars already supplied branch and commit (BUG-39). The
+// commit message is detected regardless and may call git, so it is pinned here.
 func TestDetectGit_SkipsWhenAlreadySet(t *testing.T) {
+	t.Setenv("QF_COMMIT_MESSAGE", "x")
 	c := DefaultConfig()
 	c.Branch = "from-ci"
 	c.Commit = "deadbeef"
 	c.DetectGit()
 	if c.Branch != "from-ci" || c.Commit != "deadbeef" {
 		t.Errorf("DetectGit() overwrote CI-supplied values: branch=%q commit=%q", c.Branch, c.Commit)
+	}
+}
+
+// TestDetectGit_FillsCommitMessageWhenBranchAndCommitAreSet: a CI run has branch and
+// commit from env, yet the message must still be detected.
+func TestDetectGit_FillsCommitMessageWhenBranchAndCommitAreSet(t *testing.T) {
+	t.Setenv("QF_COMMIT_MESSAGE", "feat: from env")
+	c := DefaultConfig()
+	c.Branch = "from-ci"
+	c.Commit = "deadbeef"
+	c.DetectGit()
+	if c.CommitMessage != "feat: from env" {
+		t.Errorf("CommitMessage = %q, want %q", c.CommitMessage, "feat: from env")
 	}
 }
 

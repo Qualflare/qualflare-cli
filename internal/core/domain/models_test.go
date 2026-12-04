@@ -499,3 +499,30 @@ func TestUnknownFrameworksStillCategoriseSafely(t *testing.T) {
 		}
 	}
 }
+
+// TestLaunch_CommitMessageJSON: the upload carries commitMessage only when one was found.
+func TestLaunch_CommitMessageJSON(t *testing.T) {
+	with, err := json.Marshal(Launch{CommitMessage: "fix: x\n\nbody"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(with, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["commitMessage"] != "fix: x\n\nbody" {
+		t.Errorf("commitMessage = %v, want the full message", got["commitMessage"])
+	}
+
+	without, err := json.Marshal(Launch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	if err := json.Unmarshal(without, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["commitMessage"]; ok {
+		t.Errorf("commitMessage present for an empty message: %s", without)
+	}
+}
