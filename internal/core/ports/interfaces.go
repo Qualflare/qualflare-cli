@@ -104,6 +104,7 @@ type ConfigProvider interface {
 	// Git information
 	GetBranch() string
 	GetCommit() string
+	GetCommitMessage() string
 
 	// Retry settings
 	GetRetryConfig() (retryMax int, baseDelay, maxDelay time.Duration)
