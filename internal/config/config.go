@@ -65,6 +65,8 @@ type Config struct {
 	// Git information
 	Branch string
 	Commit string
+	// CommitMessage is the full message of Commit; the server keeps its first line.
+	CommitMessage string
 
 	// Retry settings
 	RetryMax       int
@@ -239,18 +241,16 @@ func envDuration(dst *time.Duration, key string) {
 // envBool only ever turns a flag on: these mirror boolean CLI flags that default to
 // false, so an absent or falsey variable must not clear a value set elsewhere.
 func envBool(dst *bool, key string) {
-	if v := os.Getenv(key); v == "true" || v == "1" {
+	if isTruthy(os.Getenv(key)) {
 		*dst = true
 	}
 }
 
 // DetectGit fills Branch/Commit from the local git repo when CI env vars did not
-// already supply them. It shells out to `git`, so it is invoked explicitly by the
+// already supply them, and fills CommitMessage from the environment, GitHub's event
+// file or git. It may shell out to `git`, so it is invoked explicitly by the
 // `collect` path rather than on every CLI invocation (BUG-39).
 func (c *Config) DetectGit() {
-	if c.Branch != "" && c.Commit != "" {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if c.Branch == "" {
@@ -258,6 +258,11 @@ func (c *Config) DetectGit() {
 	}
 	if c.Commit == "" {
 		c.Commit = git.DetectCommit(ctx)
+	}
+	if c.CommitMessage == "" {
+		c.CommitMessage = detectCommitMessage(os.Getenv, os.ReadFile, func(sha string) string {
+			return git.CommitMessage(ctx, sha)
+		}, c.Commit)
 	}
 }
 
@@ -432,6 +437,11 @@ func (c *Config) GetBranch() string {
 // GetCommit returns the git commit
 func (c *Config) GetCommit() string {
 	return c.Commit
+}
+
+// GetCommitMessage returns the full message of the git commit, or "" when unknown
+func (c *Config) GetCommitMessage() string {
+	return c.CommitMessage
 }
 
 // GetRetryConfig returns retry configuration

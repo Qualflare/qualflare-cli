@@ -40,6 +40,7 @@ func (c *stubConfig) GetMaxFileSize() int64               { return 1 << 20 }
 func (c *stubConfig) GetCLIVersion() string               { return "test" }
 func (c *stubConfig) GetBranch() string                   { return "main" }
 func (c *stubConfig) GetCommit() string                   { return "abc123" }
+func (c *stubConfig) GetCommitMessage() string            { return "" }
 func (c *stubConfig) GetRetryConfig() (int, time.Duration, time.Duration) {
 	return c.retryMax, time.Millisecond, 2 * time.Millisecond
 }
