@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -112,5 +113,13 @@ func TestCommitMessage(t *testing.T) {
 		if got := CommitMessage(ctx, sha); got != "" {
 			t.Errorf("CommitMessage(%q) = %q, want empty", sha, got)
 		}
+	}
+}
+
+func TestCommitMessageArgs(t *testing.T) {
+	got := commitMessageArgs("abc123")
+	want := []string{"log", "-1", "--no-show-signature", "--format=%B", "abc123", "--"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %v, want %v", got, want)
 	}
 }

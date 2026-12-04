@@ -254,6 +254,19 @@ func TestDetectGit_SkipsWhenAlreadySet(t *testing.T) {
 	}
 }
 
+// TestDetectGit_FillsCommitMessageWhenBranchAndCommitAreSet: a CI run has branch and
+// commit from env, yet the message must still be detected.
+func TestDetectGit_FillsCommitMessageWhenBranchAndCommitAreSet(t *testing.T) {
+	t.Setenv("QF_COMMIT_MESSAGE", "feat: from env")
+	c := DefaultConfig()
+	c.Branch = "from-ci"
+	c.Commit = "deadbeef"
+	c.DetectGit()
+	if c.CommitMessage != "feat: from env" {
+		t.Errorf("CommitMessage = %q, want %q", c.CommitMessage, "feat: from env")
+	}
+}
+
 func TestNewConfig_AppliesEnv(t *testing.T) {
 	t.Setenv("QF_ENVIRONMENT", "from-env")
 	c, _ := NewConfig()

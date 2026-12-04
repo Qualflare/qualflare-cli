@@ -13,7 +13,7 @@ import (
 //	CI_COMMIT_TITLE (GitLab)
 //	BUILD_SOURCEVERSIONMESSAGE (Azure Pipelines)
 //	BUILDKITE_MESSAGE
-//	the GitHub event file
+//	the GitHub event file (push head commit)
 //	git log -1 <commit>
 //
 // A pull/merge-request build checks out a synthetic merge commit whose message
@@ -36,16 +36,20 @@ func detectCommitMessage(
 	}
 
 	event := readGitHubEvent(env, readFile)
-	switch env("GITHUB_EVENT_NAME") {
-	case "pull_request", "pull_request_target":
-		return nonBlank(event.PullRequest.Title)
-	case "merge_group":
+	eventName := env("GITHUB_EVENT_NAME")
+	if eventName == "merge_group" {
 		return ""
+	}
+	if isGitHubPullRequest(eventName, env("GITHUB_REF"), event) {
+		if event.PullRequest == nil {
+			return ""
+		}
+		return nonBlank(event.PullRequest.Title)
 	}
 	if env("BUILD_REASON") == "PullRequest" ||
 		env("BITBUCKET_PR_ID") != "" ||
 		env("CHANGE_ID") != "" ||
-		env("CIRCLE_PULL_REQUEST") != "" {
+		isTravisPullRequest(env("TRAVIS_PULL_REQUEST")) {
 		return ""
 	}
 
@@ -63,9 +67,25 @@ func detectCommitMessage(
 	return nonBlank(gitMessage(commit))
 }
 
+// isGitHubPullRequest reports a GitHub run on a pull request, whose checked-out
+// commit is a synthetic merge commit: by event name, by a refs/pull/ ref, or by an
+// event payload that carries a pull_request object.
+func isGitHubPullRequest(eventName, ref string, event githubEvent) bool {
+	switch eventName {
+	case "pull_request", "pull_request_target", "pull_request_review", "pull_request_review_comment":
+		return true
+	}
+	return strings.HasPrefix(ref, "refs/pull/") || event.PullRequest != nil
+}
+
+// isTravisPullRequest: Travis sets TRAVIS_PULL_REQUEST to "false" on non-PR builds.
+func isTravisPullRequest(v string) bool {
+	return v != "" && v != "false"
+}
+
 // githubEvent is the part of the GitHub event payload the CLI reads.
 type githubEvent struct {
-	PullRequest struct {
+	PullRequest *struct {
 		Title string `json:"title"`
 	} `json:"pull_request"`
 	HeadCommit struct {

@@ -44,5 +44,11 @@ func CommitMessage(ctx context.Context, sha string) string {
 	if sha == "" || strings.HasPrefix(sha, "-") {
 		return ""
 	}
-	return run(ctx, "log", "-1", "--format=%B", sha)
+	return run(ctx, commitMessageArgs(sha)...)
+}
+
+// commitMessageArgs: the trailing "--" makes sha a revision, never a pathspec, and
+// --no-show-signature keeps signature lines out of the output.
+func commitMessageArgs(sha string) []string {
+	return []string{"log", "-1", "--no-show-signature", "--format=%B", sha, "--"}
 }
