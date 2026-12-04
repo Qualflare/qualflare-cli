@@ -355,7 +355,8 @@ Key environment variables:
 | `QF_API_URL` | Override the API endpoint (`https`, or `http` on loopback) |
 | `QF_VERBOSE` | Set to `true` for debug request/response logging |
 | `QF_BRANCH` / `QF_COMMIT` | Git context (auto-detected from common CI vars if unset) |
-| `QF_COMMIT_MESSAGE` | Commit message used to name the launch by its subject line (auto-detected from CI, GitHub's event file or git if unset) |
+| `QF_COMMIT_MESSAGE` | Commit message used to name the launch by its subject line. If unset it is detected from CI variables, GitHub's event file or git; pull-request builds use the request's title where the CI provides one, otherwise nothing is sent |
+| `QF_NO_COMMIT_MESSAGE` | Set to `true` or `1` to send no commit message at all, even if `QF_COMMIT_MESSAGE` is set |
 | `QF_WARN_ON_PLAN_LIMIT` | Set to `true` or `1` to warn instead of failing when a plan limit refuses the upload. See [Keeping CI green at a plan limit](#keeping-ci-green-at-a-plan-limit). |
 | `QF_ENVIRONMENT` | Environment uid to upload into. Overrides the environment recorded in a `qualflare-json` report; `--environment` overrides both. Falls back to `development`. |
 

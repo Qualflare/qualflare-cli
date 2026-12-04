@@ -6,7 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"testing"
+	"time"
 )
 
 func TestDetect_insideRepo(t *testing.T) {
@@ -85,6 +88,9 @@ func TestCommitMessage(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
+	// A developer's global hooks, signing or template settings must not fail this test.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	dir := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), "git", "init", "-b", "main", dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -109,10 +115,15 @@ func TestCommitMessage(t *testing.T) {
 	if got, want := CommitMessage(ctx, DetectCommit(ctx)), "fix: subject\n\nthe body"; got != want {
 		t.Errorf("CommitMessage = %q, want %q", got, want)
 	}
-	for _, sha := range []string{"", "0000000000000000000000000000000000000000", "--output=x"} {
+	// "--all" would print the repository's messages if git parsed it as an option;
+	// "--output=x" would write a file.
+	for _, sha := range []string{"", "0000000000000000000000000000000000000000", "--all", "--output=x"} {
 		if got := CommitMessage(ctx, sha); got != "" {
 			t.Errorf("CommitMessage(%q) = %q, want empty", sha, got)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "x")); err == nil {
+		t.Error("CommitMessage(--output=x) wrote a file: the sha was parsed as an option")
 	}
 }
 
@@ -121,5 +132,41 @@ func TestCommitMessageArgs(t *testing.T) {
 	want := []string{"log", "-1", "--no-show-signature", "--format=%B", "abc123", "--"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("args = %v, want %v", got, want)
+	}
+}
+
+func TestCommitMessageCmd_BoundsLazyFetch(t *testing.T) {
+	cmd := commitMessageCmd(context.Background(), "/usr/bin/git", "abc123")
+	for _, want := range []string{"GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0"} {
+		if !slices.Contains(cmd.Env, want) {
+			t.Errorf("env lacks %s", want)
+		}
+	}
+	if cmd.WaitDelay <= 0 {
+		t.Error("WaitDelay is zero: a lazy-fetch child holding the pipes would not be bounded")
+	}
+}
+
+// TestCommitMessage_ReturnsWhenGitChildHoldsThePipes: a git that leaves a child
+// holding stdout (a lazy fetch) must not outlive the context by more than WaitDelay.
+func TestCommitMessage_ReturnsWhenGitChildHoldsThePipes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nsleep 5 &\nsleep 5\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // test stub must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if got := CommitMessage(ctx, "abc123"); got != "" {
+		t.Errorf("CommitMessage = %q, want empty", got)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("CommitMessage took %v, want it bounded near the timeout", d)
 	}
 }

@@ -98,6 +98,7 @@ func writeQualflareReport(t *testing.T, dir, filename, caseID string, shardIndex
 // the assertions below would catch. Matching file order to shardIndex order
 // would let exactly that regression pass unnoticed.
 func TestRunCollect_DirectoryMergePreservesShardIndexAndResolvesVideo(t *testing.T) {
+	t.Setenv("QF_COMMIT_MESSAGE", "feat: name the launch\n\nbody")
 	dir := t.TempDir()
 
 	videoPath := filepath.Join(dir, "clip.mp4")
@@ -131,6 +132,9 @@ func TestRunCollect_DirectoryMergePreservesShardIndexAndResolvesVideo(t *testing
 		t.Fatalf("SendReport called %d times, want 1 (one merged launch, not one per shard file)", len(sender.sendReportCalls))
 	}
 	launch := sender.sendReportCalls[0]
+	if want := "feat: name the launch\n\nbody"; launch.CommitMessage != want {
+		t.Errorf("launch.CommitMessage = %q, want %q (QF_COMMIT_MESSAGE must reach the upload)", launch.CommitMessage, want)
+	}
 
 	// Collect every case across every suite in the merged launch, keyed by
 	// ID, so the assertions below don't assume a particular suite ordering.
