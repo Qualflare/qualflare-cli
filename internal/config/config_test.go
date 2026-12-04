@@ -243,8 +243,10 @@ func TestAccessorsReflectConfig(t *testing.T) {
 }
 
 // TestDetectGit_SkipsWhenAlreadySet: git detection shells out, so the collect path must
-// not pay for it when CI env vars already supplied both values (BUG-39).
+// not pay for it when CI env vars already supplied branch and commit (BUG-39). The
+// commit message is detected regardless and may call git, so it is pinned here.
 func TestDetectGit_SkipsWhenAlreadySet(t *testing.T) {
+	t.Setenv("QF_COMMIT_MESSAGE", "x")
 	c := DefaultConfig()
 	c.Branch = "from-ci"
 	c.Commit = "deadbeef"

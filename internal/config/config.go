@@ -241,7 +241,7 @@ func envDuration(dst *time.Duration, key string) {
 // envBool only ever turns a flag on: these mirror boolean CLI flags that default to
 // false, so an absent or falsey variable must not clear a value set elsewhere.
 func envBool(dst *bool, key string) {
-	if v := os.Getenv(key); v == "true" || v == "1" {
+	if isTruthy(os.Getenv(key)) {
 		*dst = true
 	}
 }

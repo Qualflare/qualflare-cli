@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -53,7 +54,7 @@ func TestDetectCommitMessage(t *testing.T) {
 		{
 			name:  "GitHub push uses the full head commit message",
 			env:   map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": eventPath},
-			event: `{"head_commit":{"message":"fix: y\n\nbody"}}`,
+			event: `{"head_commit":{"id":"abc123","message":"fix: y\n\nbody"}}`,
 			git:   "git",
 			want:  "fix: y\n\nbody",
 		},
@@ -147,6 +148,38 @@ func TestDetectCommitMessage(t *testing.T) {
 		{name: "QF_COMMIT_MESSAGE wins on a pull request", env: map[string]string{"QF_COMMIT_MESSAGE": "mine", "BITBUCKET_PR_ID": "12"}, git: "git", want: "mine"},
 		{name: "Azure non-PR build still uses its variable", env: map[string]string{"BUILD_REASON": "IndividualCI", "BUILD_SOURCEVERSIONMESSAGE": "fix: z"}, want: "fix: z"},
 		{name: "blank values are ignored", env: map[string]string{"QF_COMMIT_MESSAGE": "  \n", "CI_COMMIT_TITLE": "fix: t"}, want: "fix: t"},
+		{name: "opt-out beats QF_COMMIT_MESSAGE", env: map[string]string{"QF_NO_COMMIT_MESSAGE": "true", "QF_COMMIT_MESSAGE": "mine", "CI_COMMIT_TITLE": "t"}, git: "git", want: ""},
+		{name: "opt-out accepts 1", env: map[string]string{"QF_NO_COMMIT_MESSAGE": "1", "QF_COMMIT_MESSAGE": "mine"}, git: "git", want: ""},
+		{name: "opt-out set to false changes nothing", env: map[string]string{"QF_NO_COMMIT_MESSAGE": "false", "QF_COMMIT_MESSAGE": "mine"}, want: "mine"},
+		{name: "Jenkins change request uses CHANGE_TITLE", env: map[string]string{"CHANGE_ID": "12", "CHANGE_TITLE": "Add X"}, git: "git", want: "Add X"},
+		{name: "Jenkins change request with a blank CHANGE_TITLE sends nothing", env: map[string]string{"CHANGE_ID": "12", "CHANGE_TITLE": " "}, git: "git", want: ""},
+		{name: "CHANGE_TITLE without CHANGE_ID is ignored", env: map[string]string{"CHANGE_TITLE": "Add X"}, git: "from git", want: "from git", wantGit: true},
+		{
+			name:  "head_commit of another commit is not used when the commit was overridden",
+			env:   map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": eventPath},
+			event: `{"head_commit":{"id":"other","message":"hc"}}`,
+			git:   "from git", want: "from git", wantGit: true,
+		},
+		{
+			name:  "head_commit without an id is not trusted when the commit is known",
+			env:   map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": eventPath},
+			event: `{"head_commit":{"message":"hc"}}`,
+			git:   "from git", want: "from git", wantGit: true,
+		},
+		{
+			name: "synthetic merge commit from git is dropped",
+			git:  "Merge aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa into bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n", want: "", wantGit: true,
+		},
+		{
+			name: "synthetic merge commit after leading blank lines is dropped",
+			git:  "\n\nMerge aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa into bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", want: "", wantGit: true,
+		},
+		{name: "old-style synthetic merge commit is dropped", git: "Merge commit 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\n", want: "", wantGit: true},
+		{name: "human pull request merge names the launch", git: "Merge pull request #12 from o/branch\n\nAdd X", want: "Merge pull request #12 from o/branch\n\nAdd X", wantGit: true},
+		{name: "human branch merge names the launch", git: "Merge branch 'x' into 'main'", want: "Merge branch 'x' into 'main'", wantGit: true},
+		{name: "short hex merge shape names the launch", git: "Merge abc into def", want: "Merge abc into def", wantGit: true},
+		{name: "oversized message is cut on a rune boundary", env: map[string]string{"QF_COMMIT_MESSAGE": strings.Repeat("a", 4095) + "é" + "tail"}, want: strings.Repeat("a", 4095)},
+		{name: "message of exactly the cap is kept", env: map[string]string{"QF_COMMIT_MESSAGE": strings.Repeat("a", 4096)}, want: strings.Repeat("a", 4096)},
 		{name: "nothing anywhere", want: "", wantGit: true},
 	}
 	for _, tc := range tests {
