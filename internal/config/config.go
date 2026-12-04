@@ -247,12 +247,10 @@ func envBool(dst *bool, key string) {
 }
 
 // DetectGit fills Branch/Commit from the local git repo when CI env vars did not
-// already supply them. It shells out to `git`, so it is invoked explicitly by the
+// already supply them, and fills CommitMessage from the environment, GitHub's event
+// file or git. It may shell out to `git`, so it is invoked explicitly by the
 // `collect` path rather than on every CLI invocation (BUG-39).
 func (c *Config) DetectGit() {
-	if c.Branch != "" && c.Commit != "" && c.CommitMessage != "" {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if c.Branch == "" {
