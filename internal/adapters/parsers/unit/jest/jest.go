@@ -5,6 +5,7 @@ import (
 	"io"
 	"time"
 
+	"qualflare-cli/internal/adapters/parsers/base"
 	"qualflare-cli/internal/core/domain"
 )
 
@@ -30,8 +31,8 @@ type Report struct {
 type TestResult struct {
 	Name             string      `json:"name"`
 	Status           string      `json:"status"`
-	StartTime        int64       `json:"startTime"`
-	EndTime          int64       `json:"endTime"`
+	StartTime        float64     `json:"startTime"`
+	EndTime          float64     `json:"endTime"`
 	AssertionResults []Assertion `json:"assertionResults"`
 	Message          string      `json:"message"`
 }
@@ -41,7 +42,7 @@ type Assertion struct {
 	FullName        string    `json:"fullName"`
 	Status          string    `json:"status"`
 	Title           string    `json:"title"`
-	Duration        *int      `json:"duration"`
+	Duration        *float64  `json:"duration"`
 	FailureMessages []string  `json:"failureMessages"`
 	FailureDetails  []any     `json:"failureDetails"`
 	Location        *Location `json:"location"`
@@ -84,8 +85,8 @@ func (p *Parser) Parse(reader io.Reader) (*domain.Suite, error) {
 	var totalDuration time.Duration
 
 	for _, testResult := range report.TestResults {
-		// Calculate duration from start/end time
-		suiteDuration := time.Duration(testResult.EndTime-testResult.StartTime) * time.Millisecond
+		// Vitest can emit fractional epoch milliseconds for file timings.
+		suiteDuration := base.ParseDurationMs(testResult.EndTime - testResult.StartTime)
 		totalDuration += suiteDuration
 
 		for _, assertion := range testResult.AssertionResults {
@@ -138,9 +139,9 @@ func (p *Parser) convertAssertion(assertion Assertion, fileName string) domain.C
 		ClassName: fileName,
 	}
 
-	// Parse duration
+	// Preserve Vitest's fractional milliseconds as well as Jest's integer values.
 	if assertion.Duration != nil {
-		testCase.Duration = time.Duration(*assertion.Duration) * time.Millisecond
+		testCase.Duration = base.ParseDurationMs(*assertion.Duration)
 	}
 
 	// Determine status
