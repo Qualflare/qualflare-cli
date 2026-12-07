@@ -81,9 +81,11 @@ func wantNoRequest(t *testing.T, rec *apiRecorder) {
 
 func acceptCollect() *apiRecorder { return newRecorder(http.StatusCreated, `{"seq":1}`) }
 
-func envCollectArgs(t *testing.T, id string) []string {
+// envCollectArgs is `qf ci collect r.xml --format junit`: "ci" is only the
+// label QF_TOKEN runs under, never a saved identifier.
+func envCollectArgs(t *testing.T) []string {
 	t.Helper()
-	return []string{id, "collect", writeReports(t, "r.xml")[0], "--format", "junit"}
+	return []string{"ci", "collect", writeReports(t, "r.xml")[0], "--format", "junit"}
 }
 
 func TestEnvToken_CollectWithoutStore(t *testing.T) {
@@ -91,7 +93,7 @@ func TestEnvToken_CollectWithoutStore(t *testing.T) {
 	res := runQFWith(t, runOpts{
 		handler: rec,
 		env:     map[string]string{"QF_TOKEN": envToken},
-		args:    envCollectArgs(t, "ci"),
+		args:    envCollectArgs(t),
 	})
 
 	if res.exit != exitOK {
@@ -134,7 +136,7 @@ func TestEnvToken_TrimsWhitespace(t *testing.T) {
 		res := runQFWith(t, runOpts{
 			handler: rec,
 			env:     map[string]string{"QF_TOKEN": envToken + "\n"},
-			args:    envCollectArgs(t, "ci"),
+			args:    envCollectArgs(t),
 		})
 		if res.exit != exitOK {
 			t.Fatalf("exit = %d, want %d; stderr:\n%s", res.exit, exitOK, res.stderr)
@@ -147,7 +149,7 @@ func TestEnvToken_TrimsWhitespace(t *testing.T) {
 		res := runQFWith(t, runOpts{
 			handler: rec,
 			env:     map[string]string{"QF_TOKEN": "   "},
-			args:    envCollectArgs(t, "ci"),
+			args:    envCollectArgs(t),
 		})
 		if res.exit != exitGeneric {
 			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitGeneric, res.stderr)
@@ -299,6 +301,61 @@ func TestEnvToken_WarnsOnNonDefaultEndpoint(t *testing.T) {
 	}
 	if len(warnings) != 1 || warnings[0] != want {
 		t.Errorf("endpoint warnings = %q, want exactly [%q]", warnings, want)
+	}
+}
+
+// The endpoint warning says QF_TOKEN "is being sent", so it prints only for a
+// command that sends it: validate and collect --dry-run make no request, and a
+// warning that fires when nothing is sent teaches users to ignore it.
+func TestEnvToken_NoEndpointWarningWhenNothingIsSent(t *testing.T) {
+	envWarnings := func(stderr string) int {
+		n := 0
+		for _, line := range strings.Split(stderr, "\n") {
+			if strings.Contains(line, envWarnStart) {
+				n++
+			}
+		}
+		return n
+	}
+	cases := []struct {
+		name  string
+		args  func(t *testing.T) []string
+		sends bool
+	}{
+		{"validate", func(t *testing.T) []string {
+			return []string{"ci", "validate", writeReports(t, "r.xml")[0]}
+		}, false},
+		{"collect --dry-run", func(t *testing.T) []string {
+			return append(envCollectArgs(t), "--dry-run")
+		}, false},
+		{"collect --dry-run --output json", func(t *testing.T) []string {
+			return append(envCollectArgs(t), "--dry-run", "--output", "json")
+		}, false},
+		{"collect", envCollectArgs, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := acceptCollect()
+			res := runQFWith(t, runOpts{
+				handler: rec,
+				env:     map[string]string{"QF_TOKEN": envToken},
+				args:    tc.args(t),
+			})
+			if res.exit != exitOK {
+				t.Fatalf("exit = %d, want %d; stderr:\n%s", res.exit, exitOK, res.stderr)
+			}
+			if !tc.sends {
+				wantNoRequest(t, rec)
+				if n := envWarnings(res.stderr); n != 0 {
+					t.Errorf("%d QF_TOKEN endpoint warnings, want none (nothing is sent); stderr:\n%s", n, res.stderr)
+				}
+				return
+			}
+			wantOnlyBearer(t, rec, envBearer)
+			if n := envWarnings(res.stderr); n != 1 {
+				t.Errorf("%d QF_TOKEN endpoint warnings, want 1; stderr:\n%s", n, res.stderr)
+			}
+		})
 	}
 }
 

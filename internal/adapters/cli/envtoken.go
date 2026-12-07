@@ -13,18 +13,22 @@ import (
 // again would not help, since QF_TOKEN still wins over the store.
 const envRejectedHint = "QF_TOKEN was rejected; check that the secret is a current token for this project"
 
-// useEnvToken selects QF_TOKEN for the command run under id, when it is set.
-// It overrides a saved entry of the same name: no refresh, no issuer or
-// endpoint check, and no refresh-and-retry on a 401 (RetryUnauthorized). The
-// token stays in memory. It reports whether QF_TOKEN was selected.
-func (c *CLI) useEnvToken(id string) bool {
+// useEnvToken selects QF_TOKEN for cmd, run under id, when it is set. It
+// overrides a saved entry of the same name: no refresh, no issuer or endpoint
+// check, and no refresh-and-retry on a 401 (RetryUnauthorized). The token
+// stays in memory. It reports whether QF_TOKEN was selected.
+//
+// The non-default endpoint warning says the token "is being sent", so a
+// command that calls no API (callsNoAPI: validate, collect --dry-run) does
+// not print it, and leaves it for the next command that does.
+func (c *CLI) useEnvToken(cmd *cobra.Command, id string) bool {
 	if c.config.EnvToken == "" {
 		return false
 	}
 	c.activeID = id
 	c.envTokenActive = true
 	c.config.SetAPIKey(c.config.EnvToken)
-	if !c.envEndpointWarned && !c.config.UsesDefaultEndpoint() {
+	if !callsNoAPI(cmd) && !c.envEndpointWarned && !c.config.UsesDefaultEndpoint() {
 		c.envEndpointWarned = true
 		c.warn("QF_TOKEN is being sent to " + origin(c.config.GetAPIEndpoint()) +
 			" (QF_API_URL is not the default endpoint)")

@@ -143,6 +143,28 @@ func TestEnvToken_EndpointWarning(t *testing.T) {
 		}
 	})
 
+	// validate sends nothing, so it selects QF_TOKEN without the warning, and
+	// leaves the once-per-CLI guard for the first command that sends it.
+	t.Run("a command that calls no API is silent", func(t *testing.T) {
+		c, stderr := newEnvCLI(t, "qfp_env")
+		c.config.APIEndpoint = "https://stage.example.test:8443/api"
+		if err := preRun(t, c, "ci", "validate"); err != nil {
+			t.Fatalf("pre-run: %v", err)
+		}
+		if got := c.config.GetAPIKey(); got != "qfp_env" {
+			t.Errorf("API key = %q, want qfp_env", got)
+		}
+		if got := stderr.String(); got != "" {
+			t.Errorf("validate stderr = %q, want nothing", got)
+		}
+		if err := preRun(t, c, "ci", "overview"); err != nil {
+			t.Fatalf("pre-run: %v", err)
+		}
+		if got := stderr.String(); got != want {
+			t.Errorf("overview stderr = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("default endpoint is silent", func(t *testing.T) {
 		c, stderr := newEnvCLI(t, "qfp_env")
 		if err := preRun(t, c, "ci", "overview"); err != nil {
