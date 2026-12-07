@@ -11,6 +11,7 @@ import (
 	"qualflare-cli/internal/auth"
 	"qualflare-cli/internal/oauth"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -337,11 +338,46 @@ func resolveLoginToken(args []string) (string, error) {
 	if stdinIsTerminal() {
 		return readHiddenToken()
 	}
-	b, err := io.ReadAll(os.Stdin)
-	if err != nil {
-		return "", fmt.Errorf("read token from stdin: %w", err)
+	return readStdinToken()
+}
+
+// stdinTokenWait bounds the read of a token piped on stdin; tests shorten it.
+var stdinTokenWait = 30 * time.Second
+
+// ErrNoStdinToken means stdin is not a terminal and gave no token (no EOF)
+// within stdinTokenWait: an agent shell or a CI step with an inherited pipe.
+var ErrNoStdinToken = errors.New("no token received on stdin")
+
+func noStdinTokenError() error {
+	return fmt.Errorf("%w within %s: set QF_TOKEN in the environment (no login needed), or run qf login in a terminal",
+		ErrNoStdinToken, stdinTokenWait)
+}
+
+// readStdinToken reads stdin to EOF, giving up after stdinTokenWait. On a
+// timeout the reader goroutine stays blocked until stdin closes; the process
+// is about to exit with the error anyway.
+func readStdinToken() (string, error) {
+	type result struct {
+		b   []byte
+		err error
 	}
-	return strings.TrimSpace(string(b)), nil
+	in := os.Stdin
+	results := make(chan result, 1)
+	go func() {
+		b, err := io.ReadAll(in)
+		results <- result{b, err}
+	}()
+	timer := time.NewTimer(stdinTokenWait)
+	defer timer.Stop()
+	select {
+	case r := <-results:
+		if r.err != nil {
+			return "", fmt.Errorf("read token from stdin: %w", r.err)
+		}
+		return strings.TrimSpace(string(r.b)), nil
+	case <-timer.C:
+		return "", noStdinTokenError()
+	}
 }
 
 // confirmOverwrite prompts on stdin for [y/N]. Fails closed on non-TTY stdin.
