@@ -21,8 +21,9 @@ import (
 var ErrNoAuthServer = errors.New("no OAuth authorization server")
 
 // ErrOriginMismatch means a sign-in or its tokens belong to another server than
-// the one in use: the metadata names another issuer, or a saved sign-in is used
-// against another API endpoint. The CLI exits 3 for it.
+// the one in use: the metadata names another issuer or puts its token or
+// revocation endpoint on another origin, or a saved sign-in is used against
+// another API endpoint. The CLI exits 3 for it.
 var ErrOriginMismatch = errors.New("origin mismatch")
 
 const (
@@ -58,8 +59,9 @@ func noRedirectClient(timeout time.Duration) *http.Client {
 }
 
 // Discover fetches the authorization server metadata for apiEndpoint. The
-// issuer must be apiEndpoint's origin, so tokens are never requested from a
-// host other than the API the user configured.
+// issuer must be apiEndpoint's origin, and the token and revocation endpoints
+// must be on it, so tokens are never requested from or sent to a host other
+// than the API the user configured.
 func Discover(ctx context.Context, apiEndpoint string) (Metadata, error) {
 	origin, err := originOf(apiEndpoint)
 	if err != nil {
@@ -96,17 +98,27 @@ func Discover(ctx context.Context, apiEndpoint string) (Metadata, error) {
 	if doc.Issuer != origin {
 		return Metadata{}, fmt.Errorf("%w: sign-in metadata names issuer %q, want %q", ErrOriginMismatch, doc.Issuer, origin)
 	}
-	for name, raw := range map[string]string{
-		"authorization_endpoint": doc.AuthorizationEndpoint,
-		"token_endpoint":         doc.TokenEndpoint,
-	} {
-		if err := checkEndpoint(raw); err != nil {
-			return Metadata{}, fmt.Errorf("sign-in metadata %s %q: %w", name, raw, err)
-		}
+	// The authorization endpoint is the web app's page, on its own origin, and
+	// receives nothing secret. The token and revocation endpoints receive the
+	// code, the PKCE verifier and the refresh token, so they must be on the
+	// issuer's origin.
+	endpoints := []struct {
+		name, raw    string
+		issuerOrigin bool
+	}{
+		{"authorization_endpoint", doc.AuthorizationEndpoint, false},
+		{"token_endpoint", doc.TokenEndpoint, true},
+		{"revocation_endpoint", doc.RevocationEndpoint, true},
 	}
-	if doc.RevocationEndpoint != "" {
-		if err := checkEndpoint(doc.RevocationEndpoint); err != nil {
-			return Metadata{}, fmt.Errorf("sign-in metadata revocation_endpoint %q: %w", doc.RevocationEndpoint, err)
+	for _, e := range endpoints {
+		if e.raw == "" {
+			continue // only revocation_endpoint is optional; the others are checked above
+		}
+		if err := checkEndpoint(e.raw); err != nil {
+			return Metadata{}, fmt.Errorf("sign-in metadata %s %q: %w", e.name, e.raw, err)
+		}
+		if e.issuerOrigin && !SameOrigin(doc.Issuer, e.raw) {
+			return Metadata{}, fmt.Errorf("%w: sign-in metadata %s %q is not on the issuer's origin", ErrOriginMismatch, e.name, e.raw)
 		}
 	}
 	return Metadata(doc), nil

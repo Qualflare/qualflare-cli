@@ -139,6 +139,57 @@ func TestDiscover_IssuerMismatchIsOriginMismatch(t *testing.T) {
 	}
 }
 
+// The token endpoint receives the code, the PKCE verifier and the refresh
+// token, so it must be on the issuer's origin.
+func TestDiscover_RejectsForeignTokenEndpoint(t *testing.T) {
+	srv := metadataServer(t, func(base string) map[string]any {
+		d := goodDoc(base)
+		d["token_endpoint"] = "https://evil.example/token"
+		return d
+	})
+	_, err := Discover(t.Context(), srv.URL)
+	if !errors.Is(err, ErrOriginMismatch) {
+		t.Fatalf("Discover = %v, want an error that is ErrOriginMismatch", err)
+	}
+	if want := `sign-in metadata token_endpoint "https://evil.example/token" is not on the issuer's origin`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q should contain %q", err, want)
+	}
+}
+
+// The revocation endpoint receives the refresh token, so it must be on the
+// issuer's origin too.
+func TestDiscover_RejectsForeignRevocationEndpoint(t *testing.T) {
+	srv := metadataServer(t, func(base string) map[string]any {
+		d := goodDoc(base)
+		d["revocation_endpoint"] = "https://evil.example/revoke"
+		return d
+	})
+	_, err := Discover(t.Context(), srv.URL)
+	if !errors.Is(err, ErrOriginMismatch) {
+		t.Fatalf("Discover = %v, want an error that is ErrOriginMismatch", err)
+	}
+	if want := `sign-in metadata revocation_endpoint "https://evil.example/revoke" is not on the issuer's origin`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q should contain %q", err, want)
+	}
+}
+
+// The authorization endpoint is the web app's page, on the frontend origin,
+// and receives no secret: it stays exempt from the same-origin rule.
+func TestDiscover_AllowsFrontendAuthorizationEndpoint(t *testing.T) {
+	srv := metadataServer(t, func(base string) map[string]any {
+		d := goodDoc(base)
+		d["authorization_endpoint"] = "https://frontend.example.test/oauth/authorize"
+		return d
+	})
+	md, err := Discover(t.Context(), srv.URL)
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if md.AuthorizationEndpoint != "https://frontend.example.test/oauth/authorize" {
+		t.Errorf("AuthorizationEndpoint = %q", md.AuthorizationEndpoint)
+	}
+}
+
 func TestDiscover_DoesNotFollowRedirects(t *testing.T) {
 	target := metadataServer(t, goodDoc)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
