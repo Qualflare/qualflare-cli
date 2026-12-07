@@ -259,8 +259,11 @@ func (c *CLI) confirmReplace(id string, force bool) (bool, error) {
 	return ok, nil
 }
 
+// savePastedToken saves token under id, bound to the API endpoint in use now,
+// so a later QF_API_URL naming another server cannot receive it.
 func (c *CLI) savePastedToken(ctx context.Context, out io.Writer, id, token string) error {
-	if err := c.saveReplacing(ctx, out, id, func(s *auth.Store) { s.Set(id, token) }); err != nil {
+	endpoint := c.config.GetAPIEndpoint()
+	if err := c.saveReplacing(ctx, out, id, func(s *auth.Store) { s.SetBound(id, token, endpoint) }); err != nil {
 		return err
 	}
 	c.printSuccess("Saved identifier %q. Use it as the first arg, e.g. `qf %s cases`.", id, id)

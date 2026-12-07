@@ -220,3 +220,27 @@ func TestREADME_CISnippetKeepsRunEnv(t *testing.T) {
 		}
 	}
 }
+
+// A pasted token is saved with the endpoint it was saved for, so it is never
+// sent to another one later (CLI-007).
+func TestSavePastedToken_RecordsEndpoint(t *testing.T) {
+	c, storePath := newCLIForLoginTest(t)
+	c.config.APIEndpoint = "https://api.example.test"
+	cmd := c.createLoginCommand()
+	cmd.SetArgs([]string{"myapp", "qfp_aaa", "--force"})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	loaded, err := auth.Load(storePath)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	e, ok := loaded.Entry("myapp")
+	if !ok || e.Token != "qfp_aaa" || e.Endpoint != "https://api.example.test" {
+		t.Fatalf("Entry(myapp) = (%+v, %v), want token qfp_aaa bound to https://api.example.test", e, ok)
+	}
+}

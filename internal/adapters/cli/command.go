@@ -159,9 +159,10 @@ Supported frameworks:
 // attaches a fresh authed subtree under it. PersistentPreRunE injects the
 // token into config so the http client middleware picks it up at request time.
 // QF_TOKEN, when set, is that token, whatever the store holds (useEnvToken).
-// Otherwise, for an OAuth sign-in the access token is read from the store and
-// refreshed first if it is about to expire; validate, which never calls the
-// API, skips the refresh.
+// Otherwise a command that calls no API (callsNoAPI) takes the stored token
+// unchecked; a pasted token must have been saved for the API endpoint in use
+// (checkPastedEndpoint); and an OAuth sign-in must belong to that endpoint's
+// origin, its access token refreshed first if it is about to expire.
 func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 	parent := &cobra.Command{
 		Use:           identifier,
@@ -173,11 +174,14 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 				return nil
 			}
 			c.activeID = identifier
-			if entry, ok := c.store.Entry(identifier); ok && entry.Kind == auth.KindOAuth {
-				if cmd.Name() == "validate" {
-					c.config.SetAPIKey(entry.AccessToken)
-					return nil
+			entry, _ := c.store.Entry(identifier)
+			isOAuth := entry.Kind == auth.KindOAuth
+			switch {
+			case callsNoAPI(cmd):
+				if isOAuth {
+					token = entry.AccessToken
 				}
+			case isOAuth:
 				if err := checkIssuer(identifier, entry.Issuer, c.config.GetAPIEndpoint()); err != nil {
 					return err
 				}
@@ -186,6 +190,10 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 					return err
 				}
 				token = fresh
+			default:
+				if err := c.checkPastedEndpoint(identifier, entry.Endpoint); err != nil {
+					return err
+				}
 			}
 			c.config.SetAPIKey(token)
 			return nil
@@ -197,6 +205,12 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 	return parent
 }
 
+// callsNoAPI reports whether cmd runs without calling the API, so it needs no
+// credential check: validate parses files locally.
+func callsNoAPI(cmd *cobra.Command) bool {
+	return cmd.Name() == "validate"
+}
+
 // checkIssuer refuses an OAuth alias whose issuer is not the API endpoint's
 // origin. Its tokens were issued by that server alone: sending them, or
 // refreshing them on a 401, against another endpoint (a QF_API_URL override, or
@@ -205,18 +219,39 @@ func checkIssuer(id, issuer, endpoint string) error {
 	if oauth.SameOrigin(issuer, endpoint) {
 		return nil
 	}
-	return issuerMismatchError{id: id, issuer: issuer, endpoint: endpoint}
+	return originMismatchError{id: id, verb: "was signed in at", saved: issuer, endpoint: endpoint}
 }
 
-type issuerMismatchError struct{ id, issuer, endpoint string }
+// checkPastedEndpoint refuses a pasted token saved for another API endpoint's
+// origin than the one in use. An entry saved before endpoints were recorded
+// carries none: it is still sent, for compatibility, with a warning when the
+// endpoint is not the default.
+func (c *CLI) checkPastedEndpoint(id, saved string) error {
+	endpoint := c.config.GetAPIEndpoint()
+	if saved == "" {
+		if !c.config.UsesDefaultEndpoint() {
+			c.warn(strconv.Quote(id) + " has no saved API endpoint; its token is being sent to " + origin(endpoint) +
+				" (QF_API_URL is not the default endpoint). Run qf login " + id + " again to bind it to one.")
+		}
+		return nil
+	}
+	if oauth.SameOrigin(saved, endpoint) {
+		return nil
+	}
+	return originMismatchError{id: id, verb: "was saved for", saved: saved, endpoint: endpoint}
+}
 
-func (e issuerMismatchError) Error() string {
-	return strconv.Quote(e.id) + " was signed in at " + e.issuer + ", but the API endpoint is " + e.endpoint +
+// originMismatchError is a saved credential used against an API endpoint other
+// than the one it belongs to.
+type originMismatchError struct{ id, verb, saved, endpoint string }
+
+func (e originMismatchError) Error() string {
+	return strconv.Quote(e.id) + " " + e.verb + " " + e.saved + ", but the API endpoint is " + e.endpoint +
 		". Unset QF_API_URL, or run qf login " + e.id + " again."
 }
 
 // Is makes the mismatch an oauth.ErrOriginMismatch, which exits 3.
-func (e issuerMismatchError) Is(target error) bool { return target == oauth.ErrOriginMismatch }
+func (e originMismatchError) Is(target error) bool { return target == oauth.ErrOriginMismatch }
 
 // buildAuthedSubtree returns a fresh slice of authed subcommands. Each call
 // produces new *cobra.Command instances; do NOT share these pointers across
