@@ -309,7 +309,9 @@ exits 0 instead of 4.`,
 	cmd.Flags().Int64Var(&milestone, "milestone", 0, "Milestone sequence number to link this launch to (or $QF_MILESTONE)")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch name")
 	cmd.Flags().StringVar(&commit, "commit", "", "Git commit hash")
-	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "Request timeout")
+	// 0, not a real duration, so an unset flag falls through to QF_TIMEOUT or the
+	// config's 120s default; SetTimeout skips 0 (CLI-001).
+	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Request timeout (default: $QF_TIMEOUT or 2m)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Parse files without sending")
 	cmd.Flags().BoolVar(&shard, "shard", false,
 		"Treat each input file as one parallel shard of the same run, numbered by argument position starting at 0 (requires 2+ files). Does not apply to a single file. WARNING: with a glob, files are numbered in lexical filename order (t1, t10, t100, t2, ...), which is NOT a stable per-shard identity — adding, renaming or losing a file shifts every later index. List the files explicitly, in shard order, when the index has to be stable across runs.")
@@ -723,8 +725,8 @@ func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOption
 		return err
 	}
 
-	// Create context with timeout
-	ctx, cancel := context.WithTimeout(ctx, opts.timeout)
+	// The effective timeout: --timeout if given, else QF_TIMEOUT, else 120s.
+	ctx, cancel := context.WithTimeout(ctx, c.config.GetTimeout())
 	defer cancel()
 
 	if !c.config.IsQuiet() {

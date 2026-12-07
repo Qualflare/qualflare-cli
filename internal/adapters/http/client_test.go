@@ -25,6 +25,7 @@ type stubConfig struct {
 	debug    bool
 	verbose  bool
 	retryMax int
+	timeout  time.Duration // 0 means 5s
 }
 
 func (c *stubConfig) GetAPIKey() string                   { return c.apiKey }
@@ -44,15 +45,20 @@ func (c *stubConfig) GetCommitMessage() string            { return "" }
 func (c *stubConfig) GetRetryConfig() (int, time.Duration, time.Duration) {
 	return c.retryMax, time.Millisecond, 2 * time.Millisecond
 }
-func (c *stubConfig) GetTimeout() time.Duration { return 5 * time.Second }
-func (c *stubConfig) IsVerbose() bool           { return c.verbose }
-func (c *stubConfig) IsQuiet() bool             { return false }
-func (c *stubConfig) IsDryRun() bool            { return false }
-func (c *stubConfig) IsDebug() bool             { return c.debug }
-func (c *stubConfig) IsNoCaptureOutput() bool   { return false }
-func (c *stubConfig) IsShard() bool             { return false }
-func (c *stubConfig) GetArtifactsDir() string   { return "" }
-func (c *stubConfig) Validate() error           { return nil }
+func (c *stubConfig) GetTimeout() time.Duration {
+	if c.timeout > 0 {
+		return c.timeout
+	}
+	return 5 * time.Second
+}
+func (c *stubConfig) IsVerbose() bool         { return c.verbose }
+func (c *stubConfig) IsQuiet() bool           { return false }
+func (c *stubConfig) IsDryRun() bool          { return false }
+func (c *stubConfig) IsDebug() bool           { return c.debug }
+func (c *stubConfig) IsNoCaptureOutput() bool { return false }
+func (c *stubConfig) IsShard() bool           { return false }
+func (c *stubConfig) GetArtifactsDir() string { return "" }
+func (c *stubConfig) Validate() error         { return nil }
 
 func newTestClient(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
@@ -261,6 +267,36 @@ func TestGet_SuccessWithParams(t *testing.T) {
 	if gotQuery.Get("limit") != "10" {
 		t.Errorf("query limit = %q, want %q", gotQuery.Get("limit"), "10")
 	}
+}
+
+// The caller's context owns the deadline (CLI-001): the client has no timeout of
+// its own, so a config timeout shorter than the request takes cannot cut it off.
+// Every caller passes a context with a deadline (fetchAndPrint, runCollect,
+// uploadBytes), and that deadline is the one that governs.
+func TestClient_NoClientLevelTimeoutCapsContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := NewHTTPClient(&stubConfig{endpoint: srv.URL, apiKey: "qfp_secret", timeout: 50 * time.Millisecond})
+	t.Cleanup(c.Close)
+
+	t.Run("context with a longer deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if _, err := c.Get(ctx, "/api/v1/suites", nil); err != nil {
+			t.Fatalf("Get() = %v, want nil: the 2s context deadline, not the 50ms config timeout, governs", err)
+		}
+	})
+
+	// resty applies a client-level timeout only to a context without a deadline,
+	// so this case is the one that shows no such timeout is set.
+	t.Run("context without a deadline", func(t *testing.T) {
+		if _, err := c.Get(context.Background(), "/api/v1/suites", nil); err != nil {
+			t.Fatalf("Get() = %v, want nil: the client must not add the 50ms config timeout", err)
+		}
+	})
 }
 
 func TestGet_APIErrorWithoutJSONBody(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"qualflare-cli/internal/auth"
 )
@@ -76,13 +77,14 @@ func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...st
 	t.Helper()
 
 	var res qfResult
+	var srv *httptest.Server
 	apiURL := ""
 	if handler == nil {
 		closed := httptest.NewServer(http.NotFoundHandler())
 		apiURL = closed.URL
 		closed.Close()
 	} else {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case collectPath:
 				atomic.AddInt32(&res.collects, 1)
@@ -143,6 +145,11 @@ func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...st
 	defer func() { os.Args, os.Stdout, os.Stderr = oldArgs, oldStdout, oldStderr }()
 
 	res.exit = run()
+	// A request the CLI gave up on (a timeout) can still be in its handler.
+	// Close waits for it, so the counts are read after the last handler wrote.
+	if srv != nil {
+		srv.Close()
+	}
 
 	out, err := os.ReadFile(stdoutFile.Name())
 	if err != nil {
@@ -336,6 +343,28 @@ func TestCollectPlanLimit_OptionLeavesOtherFailuresAlone(t *testing.T) {
 			t.Errorf("sent %d reports, want 0", res.collects)
 		}
 	})
+}
+
+// --timeout bounds the whole collect: a server slower than the flag allows ends
+// the run with the transient exit, so a CI job knows it may retry (CLI-001).
+func TestCollect_TimeoutExitsTransient(t *testing.T) {
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	res := runQF(t, slow, map[string]string{"QF_RETRY_MAX": "0"}, collectArgs(t, "--timeout", "100ms")...)
+
+	if res.exit != exitTransient {
+		t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitTransient, res.stderr)
+	}
+	if !strings.Contains(res.stderr, "context deadline exceeded") {
+		t.Errorf("stderr does not name the deadline:\n%s", res.stderr)
+	}
 }
 
 // Every input file is merged into one launch and sent in one request, which the

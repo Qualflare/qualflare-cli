@@ -69,8 +69,10 @@ func WithUnauthorizedRetry(fn UnauthorizedRetry) ClientOption {
 func NewHTTPClient(config ports.ConfigProvider, opts ...ClientOption) *Client {
 	maxRetries, baseDelay, maxDelay := config.GetRetryConfig()
 
+	// No client-level timeout: every caller passes a context with a deadline
+	// (--timeout, QF_TIMEOUT or 120s; uploadBytes' 5 minutes), and that deadline
+	// alone decides when a request gives up (CLI-001).
 	rc := resty.New().
-		SetTimeout(config.GetTimeout()).
 		SetRetryCount(maxRetries).
 		SetRetryWaitTime(baseDelay).
 		SetRetryMaxWaitTime(maxDelay).
@@ -307,10 +309,10 @@ func (c *Client) UploadAttachment(ctx context.Context, data []byte, mimeType, fi
 //
 // The presign POST and the PUT share a generous, independent budget derived from
 // ctx, not the raw ctx itself: command.go wraps the whole ProcessTestResults call
-// in a single context.WithTimeout(ctx, opts.timeout) (default 30s, the --timeout
-// flag) meant for lightweight metadata POSTs, and that same budget is otherwise
+// in a single context.WithTimeout (the --timeout flag, else QF_TIMEOUT, else 120s)
+// meant for lightweight metadata POSTs, and that same budget is otherwise
 // shared with parsing, SendReport, this presign request AND the PUT — for
-// anything but a tiny file, 30s is easily exhausted by network transfer alone.
+// anything but a tiny file, it is easily exhausted by network transfer alone.
 // Deriving from ctx (rather than context.Background()) means a caller-supplied
 // deadline tighter than 5 minutes still wins, since context.WithTimeout takes the
 // earlier of the two deadlines.
