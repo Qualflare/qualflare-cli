@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"qualflare-cli/internal/adapters/cli"
 	qfhttp "qualflare-cli/internal/adapters/http"
 	"qualflare-cli/internal/auth"
+	"qualflare-cli/internal/core/ports"
 	"qualflare-cli/internal/oauth"
 )
 
@@ -74,10 +77,28 @@ func TestExitCodeForError_Transient(t *testing.T) {
 		{"url.Error deadline", &url.Error{Op: "Get", URL: "https://x", Err: context.DeadlineExceeded}, exitTransient},
 		{"bare deadline", context.DeadlineExceeded, exitTransient},
 		{"DNS timeout", fmt.Errorf("sign in: %w", &net.DNSError{IsTimeout: true}), exitTransient},
-		{"unexpected EOF", fmt.Errorf("read: %w", io.ErrUnexpectedEOF), exitTransient},
+		{"connection refused inside a url.Error",
+			&url.Error{Op: "Get", URL: "https://x", Err: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}, exitTransient},
+		// resty drops a cut-off body's io.ErrUnexpectedEOF, but its typed decode
+		// (the presign answer) keeps it inside the client's status-less APIError.
+		{"unexpected EOF while reading a server answer",
+			fmt.Errorf("x: %w", &qfhttp.APIError{Op: "upload-url", Message: "failed to request upload URL", Err: io.ErrUnexpectedEOF}), exitTransient},
 		{"lock wait timeout", fmt.Errorf("lock: %w", auth.ErrLockTimeout), exitTransient},
 		{"200 that is not JSON",
 			&qfhttp.APIError{Op: "get", Code: qfhttp.CodeNotJSON, StatusCode: 200}, exitTransient},
+
+		// A bad local file is 1 whatever its error wraps: a cut-off JSON report
+		// gives io.ErrUnexpectedEOF, and the errno of a refused read has
+		// net.Error's methods (Timeout, Temporary).
+		{"cut-off report file", fmt.Errorf("failed to process test results: %w",
+			&ports.ParseError{Path: "r.json", Err: fmt.Errorf("failed to parse file content: %w", io.ErrUnexpectedEOF)}), exitGeneric},
+		{"unreadable report file", fmt.Errorf("failed to process test results: %w",
+			&ports.ParseError{Path: "r.xml", Err: fmt.Errorf("failed to open file: %w", &fs.PathError{Op: "open", Path: "r.xml", Err: syscall.EACCES})}), exitGeneric},
+		{"report tool timed out", fmt.Errorf("failed to parse test results: %w",
+			&ports.ParseError{Path: "r.xcresult", Err: fmt.Errorf("xcresulttool: %w", context.DeadlineExceeded)}), exitGeneric},
+		{"unexpected EOF that is not a server answer", fmt.Errorf("read: %w", io.ErrUnexpectedEOF), exitGeneric},
+		{"unreadable directory", fmt.Errorf("reading the artifacts directory: %w",
+			&fs.PathError{Op: "open", Path: "artifacts", Err: syscall.EACCES}), exitGeneric},
 
 		{"Ctrl-C", context.Canceled, exitGeneric},
 		{"Ctrl-C during a request", &url.Error{Op: "Get", URL: "https://x", Err: context.Canceled}, exitGeneric},

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"syscall"
 
 	"golang.org/x/oauth2"
 
@@ -17,6 +18,7 @@ import (
 	"qualflare-cli/internal/adapters/parsers/factory"
 	"qualflare-cli/internal/auth"
 	"qualflare-cli/internal/config"
+	"qualflare-cli/internal/core/ports"
 	"qualflare-cli/internal/core/services"
 	"qualflare-cli/internal/exitcode"
 	"qualflare-cli/internal/oauth"
@@ -41,18 +43,25 @@ const (
 )
 
 // exitCodeForError maps an error to an exit code. The checks run in order:
+//   - a report file that cannot be read or parsed is a bad file (1), whatever
+//     its error wraps: a cut-off JSON report gives io.ErrUnexpectedEOF, an
+//     unreadable one an errno, neither of them worth a retry;
 //   - an ended OAuth sign-in or an origin mismatch is a rejected token (3);
 //   - an APIError for a 2xx answer that is not JSON is transient (7), checked
 //     before the status switch because it carries status 200;
 //   - an APIError with a status maps by status, an unmapped one to 1;
+//   - an APIError without a status whose cause is an unexpected EOF is an
+//     answer cut off on the way, which is transient (7);
 //   - an auth server answering 429 or 5xx, at discovery or at the token
 //     endpoint, or a discovery answer that is not JSON, is transient (7);
 //   - Ctrl-C is not retryable (1), checked before net.Error because a
 //     *url.Error wrapping context.Canceled is a net.Error;
-//   - a lock wait timeout, a deadline, a truncated answer or any network error
-//     is transient (7);
+//   - a lock wait timeout, a deadline or a network error is transient (7);
 //   - anything else is 1.
 func exitCodeForError(err error) int {
+	if errors.Is(err, ports.ErrParse) {
+		return exitGeneric
+	}
 	if errors.Is(err, auth.ErrSignInAgain) || errors.Is(err, oauth.ErrOriginMismatch) {
 		return exitAuth
 	}
@@ -72,6 +81,8 @@ func exitCodeForError(err error) int {
 			return exitTransient
 		case apiErr.StatusCode > 0:
 			return exitGeneric
+		case errors.Is(apiErr, io.ErrUnexpectedEOF):
+			return exitTransient
 		}
 	}
 	var retrieveErr *oauth2.RetrieveError
@@ -86,12 +97,24 @@ func exitCodeForError(err error) int {
 	if errors.Is(err, context.Canceled) {
 		return exitGeneric
 	}
-	var netErr net.Error
-	if errors.Is(err, auth.ErrLockTimeout) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr) {
+	if errors.Is(err, auth.ErrLockTimeout) || errors.Is(err, context.DeadlineExceeded) || isNetworkError(err) {
 		return exitTransient
 	}
 	return exitGeneric
+}
+
+// isNetworkError reports whether err carries a failed request: a net.Error,
+// such as the *url.Error or *net.OpError around a refused dial. errors.As stops
+// at the outermost net.Error in the chain. A syscall.Errno has net.Error's
+// methods too, so when that outermost one is a bare errno, no request failed:
+// it came from a local file operation (a report or directory qf may not read).
+func isNetworkError(err error) bool {
+	var netErr net.Error
+	if !errors.As(err, &netErr) {
+		return false
+	}
+	_, local := netErr.(syscall.Errno)
+	return !local
 }
 
 func main() {

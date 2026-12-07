@@ -741,7 +741,9 @@ func (s *ReportService) ParseTestResults(ctx context.Context, files []string, fr
 
 		suite, parseErr := s.parseFile(filePath, currentParser)
 		if parseErr != nil {
-			return nil, fmt.Errorf("failed to parse file %s: %w", filePath, parseErr)
+			// A bad file whatever parseErr wraps: a cut-off JSON report fails
+			// with io.ErrUnexpectedEOF, an unreadable one with an errno.
+			return nil, &ports.ParseError{Path: filePath, Err: parseErr}
 		}
 
 		// The rest of --no-capture-output is applied in createReport, which sees only
