@@ -20,6 +20,11 @@ import (
 // caller falls back to a pasted token.
 var ErrNoAuthServer = errors.New("no OAuth authorization server")
 
+// ErrOriginMismatch means a sign-in or its tokens belong to another server than
+// the one in use: the metadata names another issuer, or a saved sign-in is used
+// against another API endpoint. The CLI exits 3 for it.
+var ErrOriginMismatch = errors.New("origin mismatch")
+
 const (
 	wellKnownPath   = "/.well-known/oauth-authorization-server"
 	discoverTimeout = 15 * time.Second
@@ -89,7 +94,7 @@ func Discover(ctx context.Context, apiEndpoint string) (Metadata, error) {
 		return Metadata{}, ErrNoAuthServer
 	}
 	if doc.Issuer != origin {
-		return Metadata{}, fmt.Errorf("sign-in metadata names issuer %q, want %q", doc.Issuer, origin)
+		return Metadata{}, fmt.Errorf("%w: sign-in metadata names issuer %q, want %q", ErrOriginMismatch, doc.Issuer, origin)
 	}
 	for name, raw := range map[string]string{
 		"authorization_endpoint": doc.AuthorizationEndpoint,

@@ -553,6 +553,10 @@ const (
 	ErrCodeValidationFailed    = "common.validation_failed"
 )
 
+// CodeNotJSON is the APIError code, set by the CLI rather than the server, for a
+// 2xx answer that is empty or not JSON. The CLI exits 7 for it.
+const CodeNotJSON = "response.not_json"
+
 // getUserFriendlyMessage returns a CLI-specific hint for a few known codes. It is
 // only used as a fallback when the server sent no message (see buildAPIError).
 func getUserFriendlyMessage(code string) string {
