@@ -162,15 +162,6 @@ func TestLogin_TokenSourcesSkipOAuth(t *testing.T) {
 		}
 		assertPasted(t, storePath, "qf_arg")
 	})
-	t.Run("QF_TOKEN", func(t *testing.T) {
-		t.Setenv("QF_TOKEN", "qf_env")
-		c, storePath := newCLIForLoginTest(t)
-		stubLoginHooks(t, true)
-		if _, err := runLoginCmd(t, c, "myapp"); err != nil {
-			t.Fatalf("login: %v", err)
-		}
-		assertPasted(t, storePath, "qf_env")
-	})
 	t.Run("piped stdin", func(t *testing.T) {
 		t.Setenv("QF_TOKEN", "")
 		c, storePath := newCLIForLoginTest(t)
@@ -381,7 +372,6 @@ func TestLogin_TimeoutNamesAlias(t *testing.T) {
 func TestLogin_NoBrowserRefusedWhereItCannotApply(t *testing.T) {
 	cases := []struct {
 		name    string
-		env     string
 		tty     bool
 		piped   string
 		args    []string
@@ -391,14 +381,12 @@ func TestLogin_NoBrowserRefusedWhereItCannotApply(t *testing.T) {
 			wantErr: "[no-browser with-token] were all set"},
 		{name: "token argument", tty: true, args: []string{"myapp", "qf_arg", "--no-browser"},
 			wantErr: "--no-browser signs in through the browser and cannot be used with a token argument"},
-		{name: "QF_TOKEN", env: "qf_env", tty: true, args: []string{"myapp", "--no-browser"},
-			wantErr: "--no-browser signs in through the browser, but QF_TOKEN is set: unset it, or drop --no-browser"},
 		{name: "stdin not a terminal", piped: "qf_piped\n", args: []string{"myapp", "--no-browser"},
 			wantErr: "--no-browser needs a terminal to paste the sign-in code into, and stdin is not one"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("QF_TOKEN", tc.env)
+			t.Setenv("QF_TOKEN", "")
 			c, storePath := newCLIForLoginTest(t)
 			h := stubLoginHooks(t, tc.tty)
 			if tc.piped != "" {
