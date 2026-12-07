@@ -68,9 +68,13 @@ func (c *CLI) warn(msg string) {
 }
 
 // LoginHint is the HTTP client's 401 hint (qfhttp.WithLoginHint): sign in
-// again under the identifier the command runs as. With no identifier it is
-// "", and the client keeps its generic hint.
+// again under the identifier the command runs as, or, when QF_TOKEN was sent,
+// check that secret. With no identifier it is "", and the client keeps its
+// generic hint.
 func (c *CLI) LoginHint() string {
+	if c.envTokenActive {
+		return envRejectedHint
+	}
 	if c.activeID == "" {
 		return ""
 	}
@@ -79,11 +83,11 @@ func (c *CLI) LoginHint() string {
 
 // RetryUnauthorized is the HTTP client's 401 hook. For an OAuth alias it
 // refreshes the token the server rejected (unless another process already
-// has) and returns the new one; for a pasted token, or with no alias
-// selected, it returns "" so the 401 stands.
+// has) and returns the new one; for QF_TOKEN, a pasted token, or with no
+// alias selected, it returns "" so the 401 stands.
 func (c *CLI) RetryUnauthorized(ctx context.Context, rejected string) (string, error) {
 	id := c.activeID
-	if id == "" {
+	if id == "" || c.envTokenActive {
 		return "", nil
 	}
 	if entry, ok := c.store.Entry(id); !ok || entry.Kind != auth.KindOAuth {

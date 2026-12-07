@@ -12,6 +12,7 @@ import (
 
 	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/git"
+	"qualflare-cli/internal/oauth"
 	"qualflare-cli/internal/version"
 )
 
@@ -28,6 +29,10 @@ var apiEndpoint = defaultAPIEndpoint
 type Config struct {
 	// API settings
 	APIKey string
+	// EnvToken is QF_TOKEN, whitespace-trimmed; "" when unset or blank. It is
+	// held in memory only, takes precedence over the auth store, and is never
+	// written to disk (D9).
+	EnvToken string
 	// APIEndpoint is the API base URL; empty means the built-in default.
 	// QF_API_URL sets it.
 	APIEndpoint string
@@ -132,8 +137,8 @@ func NewConfig() (*Config, error) {
 }
 
 // LoadFromEnv loads configuration from environment variables.
-// Note: QF_API_KEY is intentionally NOT read here — tokens come from the
-// auth store via `qf login <identifier>`.
+// Note: QF_API_KEY is intentionally NOT read here. A token comes from QF_TOKEN
+// (EnvToken, never saved) or from the auth store via `qf login <identifier>`.
 //
 // QF_API_URL overrides the API endpoint. It must be https, or http on a loopback
 // host; anything else is returned as an error rather than ignored, because a
@@ -146,6 +151,7 @@ func (c *Config) LoadFromEnv() error {
 		}
 		c.APIEndpoint = endpoint
 	}
+	c.EnvToken = strings.TrimSpace(os.Getenv("QF_TOKEN"))
 	if os.Getenv("QF_ENVIRONMENT") != "" {
 		c.environmentSet = true
 	}
@@ -381,6 +387,12 @@ func (c *Config) GetAPIEndpoint() string {
 		return c.APIEndpoint
 	}
 	return apiEndpoint
+}
+
+// UsesDefaultEndpoint reports whether requests go to the built-in API origin:
+// QF_API_URL is unset, or names that same origin.
+func (c *Config) UsesDefaultEndpoint() bool {
+	return c.APIEndpoint == "" || oauth.SameOrigin(c.APIEndpoint, apiEndpoint)
 }
 
 // GetEnvironment returns the environment

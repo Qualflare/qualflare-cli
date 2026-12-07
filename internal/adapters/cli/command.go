@@ -43,6 +43,12 @@ type CLI struct {
 	// activeID is the alias the running command was invoked under, set before
 	// any request is made; "" for a flat command.
 	activeID string
+	// envTokenActive is set when the running command sends QF_TOKEN rather
+	// than a saved entry's token (useEnvToken).
+	envTokenActive bool
+	// envEndpointWarned guards the QF_TOKEN endpoint warning: once per CLI,
+	// which is once per process.
+	envEndpointWarned bool
 	// errOut receives warnings; nil means os.Stderr.
 	errOut io.Writer
 }
@@ -58,8 +64,16 @@ func NewCLI(reportService ports.ReportService, cfg *config.Config, parserFactory
 	}
 }
 
-// CreateRootCommand creates the root command
+// CreateRootCommand creates the root command for this process's arguments.
 func (c *CLI) CreateRootCommand() *cobra.Command {
+	return c.CreateRootCommandFor(os.Args[1:])
+}
+
+// CreateRootCommandFor creates the root command for args, the argv after "qf".
+// With QF_TOKEN set, args may name an identifier that is not saved; it then
+// gets an identifier subtree of its own (envIdentifier). That lookup depends on
+// every root flag being boolean: a value-taking root flag would need it changed.
+func (c *CLI) CreateRootCommandFor(args []string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "qf",
 		Short: "Qualflare CLI - Collect test results for Qualflare",
@@ -133,16 +147,21 @@ Supported frameworks:
 		token, _ := c.store.Get(id)
 		cmd.AddCommand(c.createIdentifierCommand(id, token))
 	}
+	// One more for an identifier that only QF_TOKEN authorises.
+	if id := c.envIdentifier(cmd, args); id != "" {
+		cmd.AddCommand(c.createIdentifierCommand(id, ""))
+	}
 
 	return cmd
 }
 
-// createIdentifierCommand builds a parent subcommand for one saved identifier
-// and attaches a fresh authed subtree under it. PersistentPreRunE injects the
+// createIdentifierCommand builds a parent subcommand for one identifier and
+// attaches a fresh authed subtree under it. PersistentPreRunE injects the
 // token into config so the http client middleware picks it up at request time.
-// For an OAuth sign-in the access token is read from the store and refreshed
-// first if it is about to expire; validate, which never calls the API, skips
-// the refresh.
+// QF_TOKEN, when set, is that token, whatever the store holds (useEnvToken).
+// Otherwise, for an OAuth sign-in the access token is read from the store and
+// refreshed first if it is about to expire; validate, which never calls the
+// API, skips the refresh.
 func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 	parent := &cobra.Command{
 		Use:           identifier,
@@ -150,6 +169,9 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if c.useEnvToken(identifier) {
+				return nil
+			}
 			c.activeID = identifier
 			if entry, ok := c.store.Entry(identifier); ok && entry.Kind == auth.KindOAuth {
 				if cmd.Name() == "validate" {

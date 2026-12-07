@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -335,6 +336,46 @@ func TestLoadFromEnv_WarnOnPlanLimit(t *testing.T) {
 			}
 			if cfg.WarnOnPlanLimit != want {
 				t.Errorf("WarnOnPlanLimit = %v, want %v", cfg.WarnOnPlanLimit, want)
+			}
+		})
+	}
+}
+
+// QF_TOKEN is read whitespace-trimmed, and a blank value counts as unset.
+func TestLoadFromEnv_EnvToken(t *testing.T) {
+	for value, want := range map[string]string{"": "", "   ": "", "qfp_env": "qfp_env", " qfp_env\n": "qfp_env"} {
+		t.Run("value "+strconv.Quote(value), func(t *testing.T) {
+			t.Setenv("QF_TOKEN", value)
+			cfg, err := NewConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.EnvToken != want {
+				t.Errorf("EnvToken = %q, want %q", cfg.EnvToken, want)
+			}
+		})
+	}
+}
+
+func TestConfig_UsesDefaultEndpoint(t *testing.T) {
+	cases := []struct {
+		name, env string
+		want      bool
+	}{
+		{"no override", "", true},
+		{"the default, written out", apiEndpoint + "/", true},
+		{"another origin", "https://stage-api.qualflare.com", false},
+		{"loopback", "http://127.0.0.1:8080", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("QF_API_URL", tc.env)
+			cfg, err := NewConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.UsesDefaultEndpoint(); got != tc.want {
+				t.Errorf("UsesDefaultEndpoint() = %v, want %v", got, tc.want)
 			}
 		})
 	}

@@ -147,7 +147,7 @@ var unknownCommandPattern = regexp.MustCompile(`^unknown command "([^"]+)" for "
 
 // rewriteUnknownCommandError turns cobra's `unknown command "X" for "qf"` into
 // a friendly hint when X looks like an identifier the user probably meant to
-// log in with.
+// log in with, or to use with QF_TOKEN.
 func rewriteUnknownCommandError(err error) error {
 	if err == nil {
 		return nil
@@ -160,5 +160,5 @@ func rewriteUnknownCommandError(err error) error {
 	if auth.Validate(candidate) != nil {
 		return err
 	}
-	return fmt.Errorf("no identifier %q configured. Run 'qf login %s' to sign in. (See 'qf projects' for the list.)", candidate, candidate)
+	return fmt.Errorf("no identifier %q configured. Run 'qf login %s' to sign in, or set QF_TOKEN to use qf without logging in. (See 'qf projects' for the list.)", candidate, candidate)
 }
