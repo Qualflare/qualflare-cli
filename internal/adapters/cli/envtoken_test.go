@@ -175,3 +175,62 @@ func TestEnvToken_EndpointWarning(t *testing.T) {
 		}
 	})
 }
+
+// QF_TOKEN wins over a saved sign-in of the same name (D9); qf says so once, on
+// stderr, so a person whose saved sign-in is being bypassed can tell.
+func TestEnvToken_SavedSignInNotice(t *testing.T) {
+	const notice = "warning: using QF_TOKEN from the environment instead of the saved sign-in for \"ci\"\n"
+
+	t.Run("a saved sign-in of the same name gets one notice per CLI", func(t *testing.T) {
+		c, stderr := newEnvCLI(t, "qfp_env", "ci")
+		for range 2 {
+			if err := preRun(t, c, "ci", "overview"); err != nil {
+				t.Fatalf("pre-run: %v", err)
+			}
+		}
+		if got := c.config.GetAPIKey(); got != "qfp_env" {
+			t.Errorf("API key = %q, want qfp_env", got)
+		}
+		if got := stderr.String(); got != notice {
+			t.Errorf("stderr = %q, want %q", got, notice)
+		}
+	})
+
+	t.Run("no saved sign-in of that name is silent", func(t *testing.T) {
+		c, stderr := newEnvCLI(t, "qfp_env", "other")
+		if err := preRun(t, c, "ci", "overview"); err != nil {
+			t.Fatalf("pre-run: %v", err)
+		}
+		if got := stderr.String(); got != "" {
+			t.Errorf("stderr = %q, want nothing", got)
+		}
+	})
+
+	t.Run("a command that calls no API is silent and leaves the notice for the next", func(t *testing.T) {
+		c, stderr := newEnvCLI(t, "qfp_env", "ci")
+		if err := preRun(t, c, "ci", "validate"); err != nil {
+			t.Fatalf("pre-run: %v", err)
+		}
+		if got := stderr.String(); got != "" {
+			t.Errorf("validate stderr = %q, want nothing", got)
+		}
+		if err := preRun(t, c, "ci", "overview"); err != nil {
+			t.Fatalf("pre-run: %v", err)
+		}
+		if got := stderr.String(); got != notice {
+			t.Errorf("overview stderr = %q, want %q", got, notice)
+		}
+	})
+
+	t.Run("with a non-default endpoint both lines show, the override first", func(t *testing.T) {
+		c, stderr := newEnvCLI(t, "qfp_env", "ci")
+		c.config.APIEndpoint = "https://stage.example.test:8443/api"
+		if err := preRun(t, c, "ci", "overview"); err != nil {
+			t.Fatalf("pre-run: %v", err)
+		}
+		want := notice + "warning: QF_TOKEN is being sent to https://stage.example.test:8443 (QF_API_URL is not the default endpoint)\n"
+		if got := stderr.String(); got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+	})
+}
