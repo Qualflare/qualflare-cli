@@ -44,14 +44,13 @@ qf myapp collect path/to/results.xml
 
 ## In CI
 
-CI signs in with an API token instead of the browser:
+CI needs no login step: set `QF_TOKEN` in the environment and run the command:
 
 ```bash
-qf login ci "$QF_TOKEN" --force
 qf ci collect test-results/*.xml
 ```
 
-Set `QF_TOKEN` from a secret, plus `QF_BRANCH` / `QF_COMMIT` for git context (auto-detected from common CI variables when unset).
+Set `QF_TOKEN` from a secret, plus `QF_BRANCH` / `QF_COMMIT` for git context (auto-detected from common CI variables when unset). `QF_TOKEN` is read from the environment by every command, kept in memory and never written to disk; `ci` is any identifier. On a runner that already stored a token, run `qf logout ci`.
 
 Because there is no install script, nothing in CI needs to reach GitHub Releases at install time — your registry is the only host involved.
 

@@ -206,4 +206,17 @@ func TestREADME_CISnippetKeepsRunEnv(t *testing.T) {
 	if strings.Contains(readme, "the same two commands") {
 		t.Error(`README still says "the same two commands"`)
 	}
+
+	// The npm package page is a second, hand-written README: its CI snippet
+	// must not save the token to disk either.
+	nb, err := os.ReadFile("../../../npm/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	npm := string(nb)
+	for _, bad := range []string{"qf login ci", `"$QF_TOKEN" --force`} {
+		if strings.Contains(npm, bad) {
+			t.Errorf("npm/README.md still contains %q", bad)
+		}
+	}
 }
