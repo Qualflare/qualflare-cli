@@ -20,8 +20,9 @@ func (c *CLI) createPlansCommand() *cobra.Command {
 
 	var query string
 	cmd.AddCommand(c.newListCommand(listSpec{
-		short:     "List test plans",
-		paginated: true,
+		short:      "List test plans",
+		paginated:  true,
+		sortFields: []string{"seq", "name", "description"},
 		registerFilters: func(lc *cobra.Command) {
 			lc.Flags().StringVar(&query, "query", "", "Search query")
 		},

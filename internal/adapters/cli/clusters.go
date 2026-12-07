@@ -20,8 +20,9 @@ func (c *CLI) createClustersCommand() *cobra.Command {
 
 	var severity []string
 	cmd.AddCommand(c.newListCommand(listSpec{
-		short:     "List failure clusters",
-		paginated: true,
+		short:      "List failure clusters",
+		paginated:  true,
+		sortFields: []string{"failureCount", "firstSeenAt", "lastSeenAt", "severity", "label"},
 		registerFilters: func(lc *cobra.Command) {
 			lc.Flags().StringSliceVar(&severity, "severity", nil, "Filter by severity (critical,high,medium,low)")
 		},
