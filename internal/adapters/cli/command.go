@@ -296,6 +296,7 @@ func (c *CLI) createCollectCommand() *cobra.Command {
 		output          string
 		artifactsDir    string
 		warnOnPlanLimit bool
+		allowEmpty      bool
 	)
 
 	cmd := &cobra.Command{
@@ -309,7 +310,8 @@ The format is auto-detected if not specified.
 Exit codes: 0 success, 1 other failure, 3 token rejected (401), 4 plan limit or
 access denied (402/403), 5 not found (404), 7 temporary, safe to retry (429/5xx).
 With --warn-on-plan-limit, an upload refused because of a plan limit warns and
-exits 0 instead of 4.`,
+exits 0 instead of 4. Files that hold no tests fail with exit 1 and nothing is
+uploaded, a --dry-run included, unless --allow-empty is given.`,
 		Example: `  # Collect JUnit XML files for project 'my-app'
   qf my-app collect results.xml --format junit
 
@@ -353,6 +355,7 @@ exits 0 instead of 4.`,
 				uploadArtifacts: uploadArtifacts,
 				artifactsDir:    artifactsDir,
 				warnOnPlanLimit: warnOnPlanLimit,
+				allowEmpty:      allowEmpty,
 			})
 		},
 	}
@@ -400,9 +403,14 @@ exits 0 instead of 4.`,
 			"reports, test cases or test suites), print a warning and exit 0 instead of 4. The results "+
 			"are NOT uploaded. Every other failure, a frozen workspace included, still fails. Also "+
 			"settable via QF_WARN_ON_PLAN_LIMIT=true.")
+	cmd.Flags().BoolVar(&allowEmpty, "allow-empty", false, allowEmptyUsage)
 
 	return cmd
 }
+
+// allowEmptyUsage is the --allow-empty help shared by collect and validate.
+const allowEmptyUsage = "Accept report files that hold no tests. Without it they fail with exit 1 " +
+	"and collect uploads nothing. Also settable via QF_ALLOW_EMPTY=true."
 
 type collectOptions struct {
 	format      string
@@ -427,6 +435,9 @@ type collectOptions struct {
 	// warnOnPlanLimit is --warn-on-plan-limit: a plan-limit refusal of the upload
 	// warns instead of failing the command.
 	warnOnPlanLimit bool
+	// allowEmpty is --allow-empty: a report set with no tests is uploaded rather
+	// than refused. False means the flag was not given, so QF_ALLOW_EMPTY decides.
+	allowEmpty bool
 }
 
 // validPlatforms mirrors the server's launch platform enum
@@ -533,6 +544,10 @@ func applyCollectOptions(cfg *config.Config, opts collectOptions) error {
 	cfg.SetTimeout(opts.timeout)
 	cfg.SetDryRun(opts.dryRun)
 	cfg.SetShard(opts.shard)
+	// Only when given, so the flag's false default cannot undo QF_ALLOW_EMPTY=true.
+	if opts.allowEmpty {
+		cfg.SetAllowEmpty(true)
+	}
 	cfg.ArtifactsDir = opts.artifactsDir
 	return nil
 }
@@ -805,6 +820,9 @@ func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOption
 			// parsed counts with launch 0 (a failed send has no launch).
 			return c.printSummaryJSON(opts, summary)
 		}
+		if errors.Is(err, ports.ErrNoTests) {
+			return err // already the whole message, with the --allow-empty hint
+		}
 		return fmt.Errorf("failed to process test results: %w", err)
 	}
 
@@ -872,6 +890,11 @@ func (c *CLI) printReportJSON(ctx context.Context, files []string, framework dom
 		return err
 	}
 
+	// The same rule as ProcessTestResults applies: this is a dry run too.
+	if !c.config.AllowEmpty() && reportTestCount(report) == 0 {
+		return ports.NoTestsError(len(files))
+	}
+
 	jsonData, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal report: %w", err)
@@ -881,14 +904,28 @@ func (c *CLI) printReportJSON(ctx context.Context, files []string, framework dom
 	return nil
 }
 
+// reportTestCount is the number of tests over every suite of the report.
+func reportTestCount(report *domain.Launch) int {
+	total := 0
+	for i := range report.Suites {
+		total += report.Suites[i].TotalTests
+	}
+	return total
+}
+
 // createValidateCommand creates the validate subcommand
 func (c *CLI) createValidateCommand() *cobra.Command {
-	var format string
+	var (
+		format     string
+		allowEmpty bool
+	)
 
 	cmd := &cobra.Command{
 		Use:   "validate [files...]",
 		Short: "Validate test result files without sending",
-		Long:  `Validate that test result files can be parsed correctly without sending them.`,
+		Long: `Validate that test result files can be parsed correctly without sending them.
+
+A file that holds no tests is invalid unless --allow-empty is given.`,
 		Example: `  # Validate a single file
   qf <id> validate results.xml
 
@@ -899,16 +936,22 @@ func (c *CLI) createValidateCommand() *cobra.Command {
   qf <id> validate *.xml`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return c.runValidate(cmd.Context(), args, format)
+			return c.runValidate(cmd.Context(), args, format, allowEmpty)
 		},
 	}
 
 	cmd.Flags().StringVarP(&format, "format", "f", "", "Test framework format to validate against")
+	cmd.Flags().BoolVar(&allowEmpty, "allow-empty", false, allowEmptyUsage)
 
 	return cmd
 }
 
-func (c *CLI) runValidate(ctx context.Context, files []string, formatStr string) error {
+func (c *CLI) runValidate(ctx context.Context, files []string, formatStr string, allowEmpty bool) error {
+	// Only when given, so the flag's false default cannot undo QF_ALLOW_EMPTY=true.
+	if allowEmpty {
+		c.config.SetAllowEmpty(true)
+	}
+
 	var framework domain.Framework
 	if formatStr != "" {
 		framework = domain.Framework(strings.ToLower(formatStr))
@@ -926,9 +969,13 @@ func (c *CLI) runValidate(ctx context.Context, files []string, formatStr string)
 
 	hasErrors := false
 	for _, result := range results {
-		if result.Valid {
+		switch {
+		case result.Valid && result.TestCount == 0 && !c.config.AllowEmpty():
+			c.printError("%s: invalid - no tests found (use --allow-empty if this is expected)", result.FilePath)
+			hasErrors = true
+		case result.Valid:
 			c.printSuccess("%s: valid (%s, %d tests)", result.FilePath, result.Framework, result.TestCount)
-		} else {
+		default:
 			c.printError("%s: invalid - %s", result.FilePath, result.Error)
 			hasErrors = true
 		}

@@ -99,6 +99,9 @@ type Config struct {
 	// --warn-on-plan-limit: an upload refused because of a plan limit warns
 	// instead of failing the command.
 	WarnOnPlanLimit bool
+	// AllowEmptyReports is --allow-empty or QF_ALLOW_EMPTY: a report set with
+	// no tests may be uploaded, and validate accepts a file with no tests.
+	AllowEmptyReports bool
 }
 
 // DefaultConfig returns the default configuration
@@ -185,6 +188,7 @@ func (c *Config) LoadFromEnv() error {
 	envBool(&c.Debug, "QF_DEBUG")
 	envBool(&c.NoCaptureOutput, "QF_NO_CAPTURE_OUTPUT")
 	envBool(&c.WarnOnPlanLimit, "QF_WARN_ON_PLAN_LIMIT")
+	envBool(&c.AllowEmptyReports, "QF_ALLOW_EMPTY")
 	return nil
 }
 
@@ -376,6 +380,11 @@ func (c *Config) SetShard(shard bool) {
 	c.Shard = shard
 }
 
+// SetAllowEmpty sets whether a report set with no tests is accepted
+func (c *Config) SetAllowEmpty(allow bool) {
+	c.AllowEmptyReports = allow
+}
+
 // GetAPIKey returns the API key
 func (c *Config) GetAPIKey() string {
 	return c.APIKey
@@ -495,6 +504,11 @@ func (c *Config) IsDryRun() bool {
 // IsShard returns whether shard mode is enabled
 func (c *Config) IsShard() bool {
 	return c.Shard
+}
+
+// AllowEmpty returns whether a report set with no tests is accepted
+func (c *Config) AllowEmpty() bool {
+	return c.AllowEmptyReports
 }
 
 // GetArtifactsDir returns the --artifacts-dir value, or "" when it was not

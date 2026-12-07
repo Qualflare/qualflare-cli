@@ -66,6 +66,11 @@ func (s *ReportService) ProcessTestResults(ctx context.Context, files []string, 
 	}
 	summary := summarize(report)
 
+	// Before the dry-run return too: a dry run says what a real run would do.
+	if summary.Total == 0 && !s.config.AllowEmpty() {
+		return summary, ports.NoTestsError(len(files))
+	}
+
 	// Before the dry-run return, so --dry-run shows what would be attached.
 	if err := artifacts.AttachIfRequested(report, s.config.GetArtifactsDir(), s.warnWriter()); err != nil {
 		return summary, err

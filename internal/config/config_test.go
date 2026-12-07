@@ -380,3 +380,33 @@ func TestConfig_UsesDefaultEndpoint(t *testing.T) {
 		})
 	}
 }
+
+// QF_ALLOW_EMPTY=true turns AllowEmpty on, and SetAllowEmpty(true) turns it on
+// when the env leaves it unset.
+func TestConfig_AllowEmptyFromEnvAndSetter(t *testing.T) {
+	t.Run("env", func(t *testing.T) {
+		t.Setenv("QF_ALLOW_EMPTY", "true")
+		cfg, err := NewConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.AllowEmpty() {
+			t.Error("AllowEmpty() = false with QF_ALLOW_EMPTY=true")
+		}
+	})
+
+	t.Run("setter over unset env", func(t *testing.T) {
+		t.Setenv("QF_ALLOW_EMPTY", "")
+		cfg, err := NewConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AllowEmpty() {
+			t.Fatal("AllowEmpty() = true with QF_ALLOW_EMPTY unset, want the false default")
+		}
+		cfg.SetAllowEmpty(true)
+		if !cfg.AllowEmpty() {
+			t.Error("AllowEmpty() = false after SetAllowEmpty(true)")
+		}
+	})
+}

@@ -4,6 +4,8 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"qualflare-cli/internal/core/domain"
@@ -133,6 +135,10 @@ type ConfigProvider interface {
 	// GetArtifactsDir returns the --artifacts-dir value, or "" when it was
 	// not passed, meaning nothing is scanned.
 	GetArtifactsDir() string
+	// AllowEmpty reports whether a report set with no tests may be uploaded
+	// (--allow-empty or QF_ALLOW_EMPTY=true). Without it such a run fails with
+	// ErrNoTests and nothing is sent.
+	AllowEmpty() bool
 
 	// Validation
 	Validate() error
@@ -148,6 +154,17 @@ type ReportService interface {
 	ParseTestResults(ctx context.Context, files []string, framework domain.Framework) (*domain.Launch, error)
 	// ValidateFiles validates that files can be parsed
 	ValidateFiles(ctx context.Context, files []string, framework domain.Framework) ([]ValidationResult, error)
+}
+
+// ErrNoTests means the report files parsed but hold no tests. collect refuses
+// to upload such a set, dry run included, unless AllowEmpty: a stale empty file
+// would otherwise become an empty launch. Reach it with errors.Is.
+var ErrNoTests = errors.New("no tests found")
+
+// NoTestsError is ErrNoTests worded for a collect over the given number of files.
+func NoTestsError(files int) error {
+	return fmt.Errorf("%w in %d file(s) (0 tests); nothing was uploaded. "+
+		"Pass --allow-empty if an empty report is expected", ErrNoTests, files)
 }
 
 // UploadSummary is what one collect run sent: the launch's sequence number

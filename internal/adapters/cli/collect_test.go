@@ -355,6 +355,7 @@ func TestRunCollect_DryRunJSONDoesNotUpload(t *testing.T) {
 	opts := baseOpts()
 	opts.dryRun = true
 	opts.output = "json"
+	svc.launch = &domain.Launch{Suites: []domain.Suite{{Name: "s", TotalTests: 1, Passed: 1}}}
 
 	if err := c.runCollect(context.Background(), []string{f}, opts); err != nil {
 		t.Fatalf("runCollect() = %v", err)
@@ -507,5 +508,70 @@ func TestCollectCommand_WarnOnPlanLimitDefaultsFromConfig(t *testing.T) {
 		if got := flag.DefValue == "true"; got != want {
 			t.Errorf("config %v: flag default = %q", want, flag.DefValue)
 		}
+	}
+}
+
+// --- --allow-empty ----------------------------------------------------------------------
+
+// Only a given --allow-empty sets AllowEmpty: the flag's false default must not
+// overwrite QF_ALLOW_EMPTY=true (the bug CLI-001 fixes for --timeout).
+func TestApplyCollectOptions_AllowEmptyKeepsEnv(t *testing.T) {
+	t.Setenv("QF_ALLOW_EMPTY", "true")
+	cfg, err := config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCollectOptions(cfg, collectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AllowEmpty() {
+		t.Error("unset --allow-empty turned QF_ALLOW_EMPTY=true off")
+	}
+
+	t.Setenv("QF_ALLOW_EMPTY", "")
+	cfg, err = config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCollectOptions(cfg, collectOptions{allowEmpty: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AllowEmpty() {
+		t.Error("--allow-empty did not set AllowEmpty")
+	}
+}
+
+// The no-tests error is the whole message, not wrapped as a processing failure.
+func TestRunCollect_EmptyReportErrorIsNotWrapped(t *testing.T) {
+	c, svc, f := newCollectCLI(t)
+	c.config.Quiet = true
+	svc.processErr = fmt.Errorf("%w in 1 file(s)", ports.ErrNoTests)
+
+	err := c.runCollect(context.Background(), []string{f}, baseOpts())
+	if !errors.Is(err, ports.ErrNoTests) {
+		t.Fatalf("runCollect() = %v, want ports.ErrNoTests", err)
+	}
+	if err.Error() != svc.processErr.Error() {
+		t.Errorf("error = %q, want %q unwrapped", err, svc.processErr)
+	}
+}
+
+// --dry-run --output json takes its own path, and follows the same rule.
+func TestRunCollect_EmptyDryRunJSONFails(t *testing.T) {
+	c, svc, f := newCollectCLI(t)
+	c.config.Quiet = true
+	svc.launch = &domain.Launch{Suites: []domain.Suite{{Name: "empty"}}}
+	opts := baseOpts()
+	opts.dryRun = true
+	opts.output = "json"
+
+	err := c.runCollect(context.Background(), []string{f}, opts)
+	if !errors.Is(err, ports.ErrNoTests) {
+		t.Fatalf("runCollect() = %v, want ports.ErrNoTests", err)
+	}
+
+	opts.allowEmpty = true
+	if err := c.runCollect(context.Background(), []string{f}, opts); err != nil {
+		t.Fatalf("runCollect() with --allow-empty = %v, want nil", err)
 	}
 }
