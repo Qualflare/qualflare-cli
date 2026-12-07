@@ -574,6 +574,65 @@ func TestParseTestResults_Errors(t *testing.T) {
 	})
 }
 
+// A file that cannot be read or parsed is a bad file, which the CLI exits 1
+// for. Its error is ports.ErrParse whatever the parser's error wraps (a cut-off
+// JSON report gives io.ErrUnexpectedEOF, a directory EISDIR), and the message
+// keeps naming the file. A cancelled run is not a bad file.
+func TestParseTestResults_FailureIsErrParse(t *testing.T) {
+	dir := t.TempDir()
+	good := writeFile(t, dir, "r.xml", "<x/>")
+	bundle := filepath.Join(dir, "Result.xcresult")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cutOff := fmt.Errorf("wrapped: %w", io.ErrUnexpectedEOF)
+
+	cases := []struct {
+		name   string
+		parser ports.Parser
+		file   string
+		limit  int64
+		want   string
+	}{
+		{"cut-off report", &stubParser{framework: domain.FrameworkJUnit, err: cutOff}, good, 0, "unexpected EOF"},
+		{"path-aware parser failure", &stubPathAwareParser{stubParser: stubParser{framework: domain.FrameworkJUnit, err: cutOff}}, good, 0, "unexpected EOF"},
+		{"directory to a reader parser", &stubParser{framework: domain.FrameworkJUnit, suite: onePassing(domain.FrameworkJUnit)}, bundle, 0, "directory"},
+		{"file over the size cap", &stubParser{framework: domain.FrameworkJUnit, suite: onePassing(domain.FrameworkJUnit)}, good, 1, "too large"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg ports.ConfigProvider = config.DefaultConfig()
+			if tc.limit > 0 {
+				cfg = &cappedConfig{Config: config.DefaultConfig(), limit: tc.limit}
+			}
+			fac := &stubFactory{parsers: map[domain.Framework]ports.Parser{domain.FrameworkJUnit: tc.parser}}
+			s := NewReportService(fac, &stubSender{}, cfg)
+
+			_, err := s.ParseTestResults(context.Background(), []string{tc.file}, domain.FrameworkJUnit)
+			if !errors.Is(err, ports.ErrParse) {
+				t.Fatalf("err = %v, want ports.ErrParse", err)
+			}
+			if want := "failed to parse file " + tc.file + ": "; !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("err = %q, want it to start %q", err, want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %q, want it to say %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("cancelled run", func(t *testing.T) {
+		parser := &stubParser{framework: domain.FrameworkJUnit, suite: onePassing(domain.FrameworkJUnit)}
+		fac := &stubFactory{parsers: map[domain.Framework]ports.Parser{domain.FrameworkJUnit: parser}}
+		s := NewReportService(fac, &stubSender{}, config.DefaultConfig())
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := s.ParseTestResults(ctx, []string{good}, domain.FrameworkJUnit); errors.Is(err, ports.ErrParse) {
+			t.Fatalf("err = %v, a cancelled run is not a bad file", err)
+		}
+	})
+}
+
 // BUG-18: --format skips detection entirely, so parseFile must enforce the size cap
 // itself or an unbounded file is read straight into memory.
 func TestParseTestResults_RejectsOversizedFile(t *testing.T) {

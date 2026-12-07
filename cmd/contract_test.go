@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -177,6 +178,16 @@ var slowAnswer = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`{"seq":1}`))
 })
 
+// cutOffAnswer promises a longer body than it sends, so the client reads an
+// answer cut off mid-body: the server closes the connection when the handler
+// returns short of the Content-Length.
+var cutOffAnswer = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", "100")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"items":[`))
+})
+
 // wantDeadlineExit fails unless the run ended on its deadline with exit 7.
 func wantDeadlineExit(t *testing.T, res qfResult) {
 	t.Helper()
@@ -253,6 +264,22 @@ func TestContract_ExitCodes(t *testing.T) {
 		})
 	}
 
+	// The connection drops mid-answer. A cut-off server answer is temporary,
+	// unlike a cut-off report file: the read fails as an answer that is not
+	// JSON, with nothing on stdout.
+	t.Run("launches list answer cut off", func(t *testing.T) {
+		res := runQF(t, cutOffAnswer, nil, "launches", "list")
+		if res.exit != exitTransient {
+			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitTransient, res.stderr)
+		}
+		if !strings.Contains(res.stderr, "expected JSON") {
+			t.Errorf("stderr does not name the cut-off answer:\n%s", res.stderr)
+		}
+		if res.stdout != "" {
+			t.Errorf("stdout = %q, want nothing", res.stdout)
+		}
+	})
+
 	// Only collect has --timeout; a read command takes the same deadline from
 	// QF_TIMEOUT.
 	t.Run("collect deadline", func(t *testing.T) {
@@ -323,6 +350,128 @@ func TestContract_AuthServerOutageDuringRefreshExits7(t *testing.T) {
 			})
 		}
 	}
+}
+
+// truncatedReports are JSON reports cut off mid-value, as a runner killed while
+// writing leaves them. Their parsers decode with json.Decoder, which reports
+// the cut as io.ErrUnexpectedEOF: the error a cut-off server answer gives too.
+var truncatedReports = map[string]string{
+	"jest":       `{"numTotalTests":1,"testResults":[{"name":"a.test.js","assertionResults":[{"status":"pass`,
+	"mocha":      `{"stats":{"tests":1,"passes":1},"tests":[{"title":"works","fullTitle":"wor`,
+	"playwright": `{"config":{},"suites":[{"title":"a.spec.ts","specs":[{"title":"wor`,
+}
+
+// A report file that cannot be parsed is a bad file: exit 1 and nothing sent,
+// a dry run included, whatever the parser's error wraps. Trying again cannot
+// fix the file, so it must not exit 7 like a cut-off server answer.
+func TestContract_BadReportExitsGeneric(t *testing.T) {
+	modes := []struct {
+		name  string
+		extra []string
+	}{
+		{"collect", nil},
+		{"collect --dry-run", []string{"--dry-run"}},
+		{"collect --dry-run --output json", []string{"--dry-run", "--output", "json"}},
+	}
+	for format, content := range truncatedReports {
+		for _, mode := range modes {
+			t.Run(format+" truncated, "+mode.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), format+"-results.json")
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args := append([]string{"collect", path, "--format", format}, mode.extra...)
+				res := runQF(t, created(`{"seq":1}`), nil, args...)
+				if res.exit != exitGeneric {
+					t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitGeneric, res.stderr)
+				}
+				if !strings.Contains(res.stderr, "unexpected EOF") {
+					t.Errorf("stderr does not name the cut-off file:\n%s", res.stderr)
+				}
+				if res.collects != 0 {
+					t.Errorf("sent %d reports, want 0", res.collects)
+				}
+				if res.stdout != "" {
+					t.Errorf("stdout = %q, want nothing", res.stdout)
+				}
+			})
+		}
+		t.Run(format+" truncated, validate", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), format+"-results.json")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			res := runQFWith(t, runOpts{args: []string{"validate", path, "--format", format}})
+			if res.exit != exitGeneric {
+				t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitGeneric, res.stderr)
+			}
+			if indexOfLine(stderrLines(res.stderr), regexp.MustCompile(`^ERR .*: invalid - .*unexpected EOF`)) < 0 {
+				t.Errorf("stderr lacks an `ERR <path>: invalid - ` line naming the cut:\n%s", res.stderr)
+			}
+		})
+	}
+
+	// A report the CLI may not read fails the same way: the open error is a
+	// syscall.Errno, which has net.Error's methods without being one.
+	t.Run("unreadable report", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("file modes do not deny reads on Windows")
+		}
+		if os.Geteuid() == 0 {
+			t.Skip("root reads a file whatever its mode")
+		}
+		path := writeReports(t, "results.xml")[0]
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		res := runQF(t, created(`{"seq":1}`), nil, "collect", path, "--format", "junit")
+		if res.exit != exitGeneric {
+			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitGeneric, res.stderr)
+		}
+		if !strings.Contains(res.stderr, "permission denied") {
+			t.Errorf("stderr does not name the refused read:\n%s", res.stderr)
+		}
+		if res.collects != 0 {
+			t.Errorf("sent %d reports, want 0", res.collects)
+		}
+	})
+
+	// The same errno from a directory a flag names is a bad flag, not a network
+	// failure.
+	t.Run("unreadable --artifacts-dir", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("file modes do not deny reads on Windows")
+		}
+		if os.Geteuid() == 0 {
+			t.Skip("root reads a directory whatever its mode")
+		}
+		dir := t.TempDir()
+		report := filepath.Join(dir, "jest-results.json")
+		jest := `{"numTotalTests":1,"numPassedTests":1,"testResults":[{"name":"a.test.js","status":"passed",` +
+			`"assertionResults":[{"fullName":"works","status":"passed","title":"works"}]}]}`
+		if err := os.WriteFile(report, []byte(jest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		artifacts := filepath.Join(dir, "artifacts")
+		if err := os.Mkdir(artifacts, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(artifacts, 0o700) })
+
+		for _, extra := range [][]string{nil, {"--dry-run"}} {
+			args := append([]string{"collect", report, "--format", "jest", "--artifacts-dir", artifacts}, extra...)
+			res := runQF(t, created(`{"seq":1}`), nil, args...)
+			if res.exit != exitGeneric {
+				t.Errorf("%v: exit = %d, want %d; stderr:\n%s", extra, res.exit, exitGeneric, res.stderr)
+			}
+			if !strings.Contains(res.stderr, "permission denied") {
+				t.Errorf("%v: stderr does not name the refused read:\n%s", extra, res.stderr)
+			}
+			if res.collects != 0 {
+				t.Errorf("%v: sent %d reports, want 0", extra, res.collects)
+			}
+		}
+	})
 }
 
 // readFixture returns a contract fixture's bytes.

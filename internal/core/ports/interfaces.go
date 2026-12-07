@@ -167,6 +167,27 @@ func NoTestsError(files int) error {
 		"Pass --allow-empty if an empty report is expected", ErrNoTests, files)
 }
 
+// ErrParse means a report file could not be read or parsed: a bad file, which
+// trying again cannot fix, whatever the cause wraps. A cut-off JSON report, for
+// one, fails with the io.ErrUnexpectedEOF a dropped connection gives. Reach it
+// with errors.Is.
+var ErrParse = errors.New("report file could not be parsed")
+
+// ParseError is ErrParse for one file: Err is why Path could not be read or
+// parsed.
+type ParseError struct {
+	Path string
+	Err  error
+}
+
+func (e *ParseError) Error() string { return "failed to parse file " + e.Path + ": " + e.Err.Error() }
+
+// Unwrap returns why the file could not be read or parsed.
+func (e *ParseError) Unwrap() error { return e.Err }
+
+// Is makes every ParseError an ErrParse.
+func (e *ParseError) Is(target error) bool { return target == ErrParse }
+
 // UploadSummary is what one collect run sent: the launch's sequence number
 // (0 when there is none) and the test counts summed over every suite. The JSON
 // names are the `collect --output json` line.
