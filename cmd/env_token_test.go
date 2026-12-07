@@ -199,6 +199,11 @@ func TestEnvToken_WinsOverStoredOAuth(t *testing.T) {
 		if n := atomic.LoadInt32(&issuerHits); n != 0 {
 			t.Errorf("issuer received %d requests, want 0", n)
 		}
+		// The saved OAuth sign-in is bypassed, and qf says so once on stderr.
+		const notice = `warning: using QF_TOKEN from the environment instead of the saved sign-in for "demo"`
+		if n := strings.Count(res.stderr, notice); n != 1 {
+			t.Errorf("stderr has the override notice %d times, want 1:\n%s", n, res.stderr)
+		}
 		storePath, err := auth.DefaultPath()
 		if err != nil {
 			t.Fatal(err)

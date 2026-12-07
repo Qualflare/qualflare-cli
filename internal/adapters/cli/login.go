@@ -90,7 +90,8 @@ exposes it to the process list and shell history, so prefer the prompt or a pipe
 CI needs no login: set QF_TOKEN and every qf command uses it directly, kept in
 memory and never saved. With QF_TOKEN set, qf login does nothing unless a token
 argument, --with-token or --no-browser is given (stdin is not read). QF_TOKEN
-also wins over a saved sign-in of the same name; qf then says so on stderr.
+also wins over a saved sign-in of the same name; a command that calls the API
+then says so on stderr.
 
 Replacing an identifier that holds a browser sign-in asks the server to revoke
 the old sign-in once the new credentials are saved.
