@@ -58,3 +58,13 @@ func TestValidate_Reserved(t *testing.T) {
 		})
 	}
 }
+
+func TestValidate_RejectsValidateIdentifier(t *testing.T) {
+	err := Validate("validate")
+	if err == nil {
+		t.Fatal(`Validate("validate") accepted the name of a flat command`)
+	}
+	if !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf(`Validate("validate") error = %v, want contains 'reserved'`, err)
+	}
+}
