@@ -92,6 +92,38 @@ func TestApplyCollectOptions(t *testing.T) {
 	})
 }
 
+// An unset --timeout must not beat QF_TIMEOUT (CLI-001): the flag defaults to 0,
+// which SetTimeout ignores, so the env value (or the config's 120s) stays in force.
+func TestCollectTimeout_FlagDefaultFallsThroughToEnv(t *testing.T) {
+	t.Setenv("QF_TIMEOUT", "300s")
+
+	cfg, err := config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCollectOptions(cfg, collectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetTimeout(); got != 300*time.Second {
+		t.Errorf("unset flag: timeout = %v, want QF_TIMEOUT's 5m0s", got)
+	}
+
+	if err := applyCollectOptions(cfg, collectOptions{timeout: 45 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetTimeout(); got != 45*time.Second {
+		t.Errorf("explicit flag: timeout = %v, want 45s", got)
+	}
+
+	flag := NewCLI(&stubReportService{}, cfg, nil, nil, nil).createCollectCommand().Flags().Lookup("timeout")
+	if flag == nil {
+		t.Fatal("collect has no --timeout flag")
+	}
+	if flag.DefValue != "0s" {
+		t.Errorf("--timeout default = %q, want \"0s\" (fall through to QF_TIMEOUT or 2m)", flag.DefValue)
+	}
+}
+
 func TestVerifyFilesExist(t *testing.T) {
 	dir := t.TempDir()
 	a := filepath.Join(dir, "a.xml")
