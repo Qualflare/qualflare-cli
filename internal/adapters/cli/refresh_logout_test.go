@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -259,6 +261,69 @@ func TestPreRun_ValidateSkipsTheRefresh(t *testing.T) {
 	if len(h.refreshed) != 0 {
 		t.Errorf("refreshed %v, want none", h.refreshed)
 	}
+}
+
+// A dry run calls no API either (CLI-018): an OAuth sign-in about to expire is
+// used as is, with no refresh and so no network, while a real collect still
+// refreshes it first.
+func TestCollectDryRun_OAuthDoesNotRefresh(t *testing.T) {
+	report := filepath.Join(t.TempDir(), "r.xml")
+	if err := os.WriteFile(report, []byte("<testsuite/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runCollect := func(t *testing.T, extra ...string) (*CLI, *stubReportService, error) {
+		t.Helper()
+		c, _ := newCLIForLoginTest(t)
+		svc := &stubReportService{}
+		c.reportService = svc
+		c.config.Quiet = true
+		c.errOut = new(bytes.Buffer)
+		saveOAuthAlias(t, c, testMetadata.Issuer, time.Now().Add(10*time.Second))
+		args := append([]string{"myapp", "collect", report}, extra...)
+		root := c.CreateRootCommandFor(args)
+		root.SetArgs(args)
+		root.SetOut(new(bytes.Buffer))
+		root.SetErr(new(bytes.Buffer))
+		return c, svc, root.Execute()
+	}
+
+	t.Run("dry run", func(t *testing.T) {
+		origDiscover, origRefresh := discoverOAuth, refreshOAuth
+		t.Cleanup(func() { discoverOAuth, refreshOAuth = origDiscover, origRefresh })
+		discoverOAuth = func(context.Context, string) (oauth.Metadata, error) {
+			t.Error("discovery called on a dry run")
+			return oauth.Metadata{}, errors.New("offline")
+		}
+		refreshOAuth = func(context.Context, oauth.Metadata, string) (oauth.Credential, error) {
+			t.Error("refresh called on a dry run")
+			return oauth.Credential{}, errors.New("offline")
+		}
+
+		c, svc, err := runCollect(t, "--dry-run")
+		if err != nil {
+			t.Fatalf("collect --dry-run: %v", err)
+		}
+		if svc.processed != 1 {
+			t.Errorf("ProcessTestResults called %d times, want 1", svc.processed)
+		}
+		if got := c.config.GetAPIKey(); got != "at-0" {
+			t.Errorf("API key = %q, want the stored at-0", got)
+		}
+	})
+
+	t.Run("real run still refreshes", func(t *testing.T) {
+		h := stubRefreshHooks(t)
+		c, _, err := runCollect(t)
+		if err != nil {
+			t.Fatalf("collect: %v", err)
+		}
+		if len(h.refreshed) != 1 || h.refreshed[0] != "rt-0" {
+			t.Errorf("refreshed %v, want [rt-0]", h.refreshed)
+		}
+		if got := c.config.GetAPIKey(); got != "at-1" {
+			t.Errorf("API key = %q, want the refreshed at-1", got)
+		}
+	})
 }
 
 func TestPreRun_PastedTokenUnchanged(t *testing.T) {
