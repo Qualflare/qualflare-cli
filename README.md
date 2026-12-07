@@ -212,7 +212,7 @@ CI and scripts sign in with an API token, not the browser. Add a single step aft
     QF_COMMIT: ${{ github.sha }}
 ```
 
-`qf` is a single static binary with no runtime dependencies. If you're using GitLab CI, CircleCI, Jenkins, or another platform, download the binary from [Releases](https://github.com/qualflare/qualflare-cli/releases/latest) and run the same command. `QF_TOKEN` is read from the environment by every command, kept in memory and never written to disk; `ci` is any identifier. On a runner that already stored a token, run `qf logout ci`. See [the CI/CD guides](https://docs.qualflare.com/docs/cli/ci-cd) for platform-specific snippets.
+`qf` is a single static binary with no runtime dependencies. If you're using GitLab CI, CircleCI, Jenkins, or another platform, download the binary from [Releases](https://github.com/qualflare/qualflare-cli/releases/latest) and run the same command. `QF_TOKEN` is read from the environment by every command, kept in memory and never written to disk; `ci` is any identifier. On a runner that already stored a token, run `qf logout ci`. A job whose tests can legitimately be empty, such as an empty shard, needs `--allow-empty` (or `QF_ALLOW_EMPTY=true`); otherwise a report with no tests fails with exit 1 and nothing is uploaded. See [the CI/CD guides](https://docs.qualflare.com/docs/cli/ci-cd) for platform-specific snippets.
 
 ### Exit codes
 
@@ -360,6 +360,7 @@ Key environment variables:
 | `QF_COMMIT_MESSAGE` | Commit message used to name the launch by its subject line. If unset it is detected from CI variables, GitHub's event file or git; pull-request builds use the request's title where the CI provides one, otherwise nothing is sent |
 | `QF_NO_COMMIT_MESSAGE` | Set to `true` or `1` to send no commit message at all, even if `QF_COMMIT_MESSAGE` is set |
 | `QF_WARN_ON_PLAN_LIMIT` | Set to `true` or `1` to warn instead of failing when a plan limit refuses the upload. See [Keeping CI green at a plan limit](#keeping-ci-green-at-a-plan-limit). |
+| `QF_ALLOW_EMPTY` | Set to `true` or `1` to accept report files that hold no tests (same as `--allow-empty` on `collect` and `validate`). Without it, a report set with 0 tests uploads nothing and exits 1. |
 | `QF_ENVIRONMENT` | Environment uid to upload into. Overrides the environment recorded in a `qualflare-json` report; `--environment` overrides both. Falls back to `development`. |
 
 Run `qf --help` for the full list of flags and environment variables.
