@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -106,4 +108,78 @@ func TestLogin_ExplicitWithTokenStillSaves(t *testing.T) {
 			t.Errorf("saved entry = %+v (ok=%v), want the signed-in credentials", got, ok)
 		}
 	})
+}
+
+// stdinPipe replaces os.Stdin with a pipe and returns its writer. Cleanup
+// closes both ends, so a reader still waiting on it sees EOF and exits.
+func stdinPipe(t *testing.T) *os.File {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() {
+		os.Stdin = orig
+		_ = w.Close()
+		_ = r.Close()
+	})
+	return w
+}
+
+// CLI-010: a non-terminal stdin that never closes (an agent shell, a CI step
+// with an inherited pipe) must not hang qf login: after stdinTokenWait it fails
+// with a message naming the fix. It exits 1 (cmd's exit table), so it is neither
+// a deadline nor a network error, which would exit 7.
+func TestResolveLoginToken_StdinNeverClosed(t *testing.T) {
+	stubLoginHooks(t, false)
+	orig := stdinTokenWait
+	stdinTokenWait = 100 * time.Millisecond
+	t.Cleanup(func() { stdinTokenWait = orig })
+	stdinPipe(t) // the writer stays open until cleanup
+
+	start := time.Now()
+	_, err := resolveLoginToken([]string{"myapp"})
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("resolveLoginToken took %v, want under 1s", elapsed)
+	}
+	const want = "no token received on stdin within 100ms: set QF_TOKEN in the environment (no login needed), or run qf login in a terminal"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if !errors.Is(err, ErrNoStdinToken) {
+		t.Errorf("errors.Is(err, ErrNoStdinToken) = false for %v", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err %v matches context.DeadlineExceeded; it would exit 7, want 1", err)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		t.Errorf("err %v is a net.Error; it would exit 7, want 1", err)
+	}
+
+	// The message users see with the default wait.
+	if stdinTokenWait = orig; orig != 30*time.Second {
+		t.Errorf("stdinTokenWait = %v, want 30s", orig)
+	}
+	const wantDefault = "no token received on stdin within 30s: set QF_TOKEN in the environment (no login needed), or run qf login in a terminal"
+	if got := noStdinTokenError().Error(); got != wantDefault {
+		t.Errorf("default message = %q, want %q", got, wantDefault)
+	}
+}
+
+// A token piped and closed still arrives through the bounded read.
+func TestResolveLoginToken_StdinPipeStillWorks(t *testing.T) {
+	stubLoginHooks(t, false)
+	w := stdinPipe(t)
+	if _, err := w.WriteString("qfp_x\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	tok, err := resolveLoginToken([]string{"myapp"})
+	if err != nil || tok != "qfp_x" {
+		t.Fatalf("resolveLoginToken = %q, %v; want qfp_x", tok, err)
+	}
 }

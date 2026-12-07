@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
 )
 
 // loginWithBrowser runs Login in loopback mode; the browser stub hands the
@@ -344,5 +347,102 @@ func TestLogin_SSHHintFirst(t *testing.T) {
 				t.Errorf("out = %q, want no SSH hint", out)
 			}
 		})
+	}
+}
+
+// The same vector pins api-service's oauth.VerificationCode: if either side
+// changes the derivation, both tests fail.
+func TestVerificationCode_Vector(t *testing.T) {
+	if got := VerificationCode("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"); got != "0D29-9B1E" {
+		t.Fatalf("VerificationCode = %q, want 0D29-9B1E", got)
+	}
+}
+
+// The paste-code flow prints the code the approval page shows, derived from the
+// printed URL's S256 code_challenge (never the verifier), before the prompt.
+func TestCodeFromUser_PrintsVerificationCode(t *testing.T) {
+	f := newFakeAS(t)
+	md := f.metadata()
+	cfg := &oauth2.Config{ClientID: ClientID, Endpoint: oauth2.Endpoint{AuthURL: md.AuthorizationEndpoint, TokenURL: md.TokenEndpoint}}
+	verifier := oauth2.GenerateVerifier()
+	var out bytes.Buffer
+	var beforePrompt string
+	code, err := codeFromUser(t.Context(), cfg, md, "state-1", verifier, LoginOptions{
+		NoBrowser: true,
+		Prompt: func(string) (string, error) {
+			beforePrompt = out.String()
+			return "code-5", nil
+		},
+	}, &out, 10*time.Second)
+	if err != nil || code != "code-5" {
+		t.Fatalf("codeFromUser = %q, %v; want code-5", code, err)
+	}
+
+	authURL := authURLPattern.FindString(beforePrompt)
+	if authURL == "" {
+		t.Fatalf("authorize URL not printed before the prompt; out = %q", beforePrompt)
+	}
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatalf("parse the printed URL: %v", err)
+	}
+	challenge := u.Query().Get("code_challenge")
+	if challenge == "" || challenge != oauth2.S256ChallengeFromVerifier(verifier) || u.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("printed URL %q has no S256 code_challenge for the verifier", authURL)
+	}
+	want := "Verification code: " + VerificationCode(challenge) + "\n" +
+		"Check that the approval page shows the same code before you approve.\n"
+	at := strings.Index(beforePrompt, want)
+	if at < 0 {
+		t.Fatalf("out before the prompt = %q, want it to contain %q", beforePrompt, want)
+	}
+	if at < strings.Index(beforePrompt, authURL) {
+		t.Errorf("verification code printed before the authorize URL; out = %q", beforePrompt)
+	}
+	if strings.Contains(out.String(), VerificationCode(verifier)) {
+		t.Errorf("out contains a code derived from the verifier: %q", out.String())
+	}
+}
+
+// The loopback redirect gets no code on the approval page, so none is printed.
+func TestLogin_LoopbackPrintsNoVerificationCode(t *testing.T) {
+	f := newFakeAS(t)
+	_, out, err := loginWithBrowser(t, f, 10*time.Second, func(authURL string) {
+		q := f.authorize(authURL, "code-6")
+		browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
+			"code": "code-6", "state": q.Get("state"), "iss": f.srv.URL,
+		}))
+	})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if strings.Contains(out, "Verification code") {
+		t.Errorf("loopback output = %q, want no Verification code", out)
+	}
+}
+
+// CLI-010: the paste prompt is bounded by the same timer as the loopback wait.
+func TestCodeFromUser_TimesOut(t *testing.T) {
+	f := newFakeAS(t)
+	release := make(chan struct{})
+	defer close(release)
+	start := time.Now()
+	_, err := Login(t.Context(), f.metadata(), LoginOptions{
+		NoBrowser: true,
+		Timeout:   100 * time.Millisecond,
+		Prompt: func(string) (string, error) {
+			<-release
+			return "", errors.New("released")
+		},
+		Out: &bytes.Buffer{},
+	})
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("Login = %v, want ErrTimeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("Login took %v, want about 100ms", elapsed)
+	}
+	if n := f.exchanges.Load(); n != 0 {
+		t.Errorf("exchanges = %d, want 0", n)
 	}
 }

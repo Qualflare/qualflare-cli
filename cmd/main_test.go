@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"qualflare-cli/internal/adapters/cli"
 	qfhttp "qualflare-cli/internal/adapters/http"
 	"qualflare-cli/internal/auth"
 	"qualflare-cli/internal/oauth"
@@ -82,6 +83,7 @@ func TestExitCodeForError_Transient(t *testing.T) {
 		{"Ctrl-C during a request", &url.Error{Op: "Get", URL: "https://x", Err: context.Canceled}, exitGeneric},
 		{"400", &qfhttp.APIError{StatusCode: 400}, exitGeneric},
 		{"unclassified", errors.New("boom"), exitGeneric},
+		{"no token on stdin in time", fmt.Errorf("login: %w", cli.ErrNoStdinToken), exitGeneric},
 
 		{"origin mismatch", fmt.Errorf("x: %w", oauth.ErrOriginMismatch), exitAuth},
 
