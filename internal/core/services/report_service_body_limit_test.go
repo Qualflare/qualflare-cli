@@ -39,6 +39,9 @@ func blobAttachment(name, mime string, decoded int, fill byte) domain.Attachment
 // image upload failing — the only way an image is still inline by the time the
 // body limit is enforced.
 func bodyLimitService(suite *domain.Suite) (*ReportService, *videoStubSender, *strings.Builder) {
+	// As every real parser does at the end of Parse; a suite counting 0 tests
+	// would be refused as an empty report before the body limit is reached.
+	suite.RecomputeCounts()
 	parser := &stubParser{framework: domain.FrameworkJUnit, suite: suite}
 	fac := &stubFactory{parsers: map[domain.Framework]ports.Parser{domain.FrameworkJUnit: parser}}
 	sender := &videoStubSender{attachmentErr: errors.New("presign: 500")}

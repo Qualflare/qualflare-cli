@@ -114,3 +114,80 @@ func TestProcessTestResults_ReturnsUploadSummary(t *testing.T) {
 		}
 	})
 }
+
+// emptySvc is a service over one parsed suite with no tests, as a
+// `<testsuites></testsuites>` report gives.
+func emptySvc(t *testing.T, cfg *config.Config) (*ReportService, *stubSender, string) {
+	t.Helper()
+	f := writeFile(t, t.TempDir(), "r.xml", "<testsuites></testsuites>")
+	parser := &stubParser{framework: domain.FrameworkJUnit, suite: &domain.Suite{Name: "empty"}}
+	fac := &stubFactory{parsers: map[domain.Framework]ports.Parser{domain.FrameworkJUnit: parser}}
+	sender := &stubSender{seq: 1}
+	return NewReportService(fac, sender, cfg), sender, f
+}
+
+// A report set with no tests is not uploaded unless AllowEmpty says it is
+// expected: a stale empty file would otherwise become an empty launch.
+func TestProcessTestResults_EmptyReportNotUploaded(t *testing.T) {
+	t.Run("refused by default", func(t *testing.T) {
+		s, sender, f := emptySvc(t, config.DefaultConfig())
+		_, err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit)
+		if !errors.Is(err, ports.ErrNoTests) {
+			t.Fatalf("ProcessTestResults() error = %v, want ports.ErrNoTests", err)
+		}
+		const want = "no tests found in 1 file(s) (0 tests); nothing was uploaded. " +
+			"Pass --allow-empty if an empty report is expected"
+		if err.Error() != want {
+			t.Errorf("error = %q, want %q", err, want)
+		}
+		if sender.sent != 0 {
+			t.Errorf("sender called %d times, want 0", sender.sent)
+		}
+	})
+
+	t.Run("uploaded with AllowEmpty", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.SetAllowEmpty(true)
+		s, sender, f := emptySvc(t, cfg)
+		got, err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit)
+		if err != nil {
+			t.Fatalf("ProcessTestResults() error = %v", err)
+		}
+		if sender.sent != 1 {
+			t.Errorf("sender called %d times, want 1", sender.sent)
+		}
+		if got.Total != 0 || got.Launch != 1 {
+			t.Errorf("summary = %+v, want 0 tests in launch 1", got)
+		}
+	})
+}
+
+// A dry run previews the real run's verdict, so an empty report fails it too.
+func TestProcessTestResults_EmptyDryRunFails(t *testing.T) {
+	t.Run("refused by default", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.SetDryRun(true)
+		s, _, f := emptySvc(t, cfg)
+		_, err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit)
+		if !errors.Is(err, ports.ErrNoTests) {
+			t.Fatalf("ProcessTestResults() error = %v, want ports.ErrNoTests", err)
+		}
+	})
+
+	t.Run("passes with AllowEmpty", func(t *testing.T) {
+		cfg := config.DefaultConfig()
+		cfg.SetDryRun(true)
+		cfg.SetAllowEmpty(true)
+		s, sender, f := emptySvc(t, cfg)
+		got, err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit)
+		if err != nil {
+			t.Fatalf("ProcessTestResults() error = %v", err)
+		}
+		if got.Total != 0 {
+			t.Errorf("Total = %d, want 0", got.Total)
+		}
+		if sender.sent != 0 {
+			t.Errorf("a dry run sent %d reports, want 0", sender.sent)
+		}
+	})
+}
