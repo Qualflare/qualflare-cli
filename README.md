@@ -219,11 +219,11 @@ CI and scripts sign in with an API token, not the browser. Add a single step aft
 | Code | Meaning | Retry? |
 |------|---------|--------|
 | `0` | Success | |
-| `1` | Any other failure: a bad file or flag, a rejected report (`400`), or no answer from the server | |
-| `3` | The token is invalid or expired (`401`) | No |
+| `1` | Any other failure: a bad file or flag, a rejected report (`400`), an empty report | |
+| `3` | The token is invalid or expired (`401`), the sign-in has ended, or it belongs to a different endpoint | No |
 | `4` | A plan limit, a frozen workspace or another billing refusal (`402`), or access denied (`403`) | No |
 | `5` | Not found (`404`) | No |
-| `7` | Temporary server problem (`429` or `5xx`) | Yes |
+| `7` | Temporary, retry later: `429`, `5xx`, a network error or timeout, an answer that is not JSON. A failed upload may already be recorded: check the project's launches before uploading again | Later |
 
 ### Keeping CI green at a plan limit
 

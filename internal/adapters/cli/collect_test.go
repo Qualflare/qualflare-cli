@@ -13,6 +13,7 @@ import (
 	"qualflare-cli/internal/config"
 	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/core/ports"
+	"qualflare-cli/internal/exitcode"
 )
 
 // --- the units extracted from runCollect ----------------------------------------------
@@ -573,5 +574,20 @@ func TestRunCollect_EmptyDryRunJSONFails(t *testing.T) {
 	opts.allowEmpty = true
 	if err := c.runCollect(context.Background(), []string{f}, opts); err != nil {
 		t.Fatalf("runCollect() with --allow-empty = %v, want nil", err)
+	}
+}
+
+// `collect --help` lists every exit code with exitcode.Table()'s meaning, so the
+// help a CI author reads cannot drift from the codes run() returns (CLI-020).
+func TestCollectHelpListsEveryExitCode(t *testing.T) {
+	cfg, err := config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	help := helpOutput(t, NewCLI(&stubReportService{}, cfg, nil, nil, nil).createCollectCommand(), "--help")
+	for _, e := range exitcode.Table() {
+		if want := fmt.Sprintf("%d  %s", e.Code, e.Meaning); !strings.Contains(help, want) {
+			t.Errorf("collect --help lacks %q:\n%s", want, help)
+		}
 	}
 }
