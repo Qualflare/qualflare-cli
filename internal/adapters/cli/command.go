@@ -159,10 +159,11 @@ Supported frameworks:
 // attaches a fresh authed subtree under it. PersistentPreRunE injects the
 // token into config so the http client middleware picks it up at request time.
 // QF_TOKEN, when set, is that token, whatever the store holds (useEnvToken).
-// Otherwise a command that calls no API (callsNoAPI) takes the stored token
-// unchecked; a pasted token must have been saved for the API endpoint in use
-// (checkPastedEndpoint); and an OAuth sign-in must belong to that endpoint's
-// origin, its access token refreshed first if it is about to expire.
+// Otherwise a command that calls no API (callsNoAPI: validate, collect
+// --dry-run) takes the stored token unchecked, with no refresh; a pasted token
+// must have been saved for the API endpoint in use (checkPastedEndpoint); and
+// an OAuth sign-in must belong to that endpoint's origin, its access token
+// refreshed first if it is about to expire.
 func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 	parent := &cobra.Command{
 		Use:           identifier,
@@ -206,9 +207,17 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 }
 
 // callsNoAPI reports whether cmd runs without calling the API, so it needs no
-// credential check: validate parses files locally.
+// credential check: validate parses files locally, and so does collect
+// --dry-run.
 func callsNoAPI(cmd *cobra.Command) bool {
-	return cmd.Name() == "validate"
+	switch cmd.Name() {
+	case "validate":
+		return true
+	case "collect":
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		return dryRun
+	}
+	return false
 }
 
 // checkIssuer refuses an OAuth alias whose issuer is not the API endpoint's
@@ -552,6 +561,9 @@ func applyCollectOptions(cfg *config.Config, opts collectOptions) error {
 	return nil
 }
 
+// readFileFn reads a report for the run-identity probe; tests count its calls.
+var readFileFn = os.ReadFile
+
 // runMeta is what one report file says about the run it belongs to.
 type runMeta struct {
 	runID     string
@@ -564,10 +576,10 @@ type runMeta struct {
 // Files without one — every report produced before reporters started stamping
 // it — land under "" and are deliberately NOT treated as a distinct run, so an
 // older reporter keeps working exactly as before.
-func runGroups(files []string) map[string][]runMeta {
+func runGroups(files []string, maxBytes int64) map[string][]runMeta {
 	groups := make(map[string][]runMeta)
 	for _, f := range files {
-		m := readRunMeta(f)
+		m := readRunMeta(f, maxBytes)
 		groups[m.runID] = append(groups[m.runID], m)
 	}
 	return groups
@@ -581,12 +593,21 @@ func runGroups(files []string) map[string][]runMeta {
 //
 // modTime is carried as the ordering fallback for a report whose timestamp is
 // missing or unparseable, so selection stays total — see selectCurrentRun.
-func readRunMeta(path string) runMeta {
+//
+// Only a .json file of at most maxBytes is read: only a JSON report can carry
+// metadata.runId, and a larger file is refused by the parser's size check, so
+// reading it whole here first would only cost memory.
+func readRunMeta(path string, maxBytes int64) runMeta {
 	m := runMeta{path: path}
-	if info, err := os.Stat(path); err == nil {
-		m.modTime = info.ModTime()
+	info, err := os.Stat(path)
+	if err != nil {
+		return m
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // path comes from the user's own argument list
+	m.modTime = info.ModTime()
+	if !strings.EqualFold(filepath.Ext(path), ".json") || info.Size() > maxBytes {
+		return m
+	}
+	data, err := readFileFn(path)
 	if err != nil {
 		return m
 	}
@@ -629,8 +650,8 @@ func readRunMeta(path string) runMeta {
 // mixed-version directory where an updated reporter and an older one both
 // describe one real run. Excluding them to guard against stale data would drop
 // live results.
-func selectCurrentRun(files []string, allowMixed bool, warn io.Writer) []string {
-	groups := runGroups(files)
+func selectCurrentRun(files []string, allowMixed bool, maxBytes int64, warn io.Writer) []string {
+	groups := runGroups(files, maxBytes)
 
 	known := make([]string, 0, len(groups))
 	for id := range groups {
@@ -784,7 +805,7 @@ func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOption
 	// than refused — see selectCurrentRun.
 	// os.Stderr, not printInfo: --quiet must not hide the fact that files
 	// were left out of the upload.
-	files = selectCurrentRun(files, opts.allowMixed, os.Stderr)
+	files = selectCurrentRun(files, opts.allowMixed, c.config.GetMaxFileSize(), os.Stderr)
 
 	framework, err := resolveFramework(opts.format)
 	if err != nil {
