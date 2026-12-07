@@ -80,6 +80,8 @@ func FreshToken(ctx context.Context, store *Store, id string, refresher Refreshe
 	path := store.Path()
 	var token string
 	err := WithFileLockContext(ctx, path, func() error {
+		// Load's permission message is once per process, so this second Load
+		// prints nothing the start-up Load already printed.
 		fresh, err := Load(path)
 		if err != nil {
 			return err
