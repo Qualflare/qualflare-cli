@@ -83,20 +83,23 @@ On a terminal with no token supplied, qf signs you in through the browser.
 --no-browser prints a URL to open on any device and asks for the code it shows.
 
 A token may be supplied instead (in order of precedence): as the second argument,
-via the QF_TOKEN environment variable, by a hidden prompt with --with-token, or
-piped on stdin. Passing it as an argument exposes it to the process list and
-shell history, so prefer the prompt or a piped/env value in CI.
+by a hidden prompt with --with-token, or piped on stdin. Passing it as an argument
+exposes it to the process list and shell history, so prefer the prompt or a pipe.
+
+CI needs no login: set QF_TOKEN and every qf command uses it directly, kept in
+memory and never saved. With QF_TOKEN set, qf login does nothing unless a token
+argument, --with-token or --no-browser is given (stdin is not read).
 
 Replacing an identifier that holds a browser sign-in asks the server to revoke
 the old sign-in once the new credentials are saved.
 
 Examples:
-  qf login myapp                 # sign in through the browser
-  qf login myapp --no-browser    # sign in on another device, paste the code
-  qf login myapp --with-token    # paste a token at a hidden prompt
-  QF_TOKEN=qf_xxx qf login myapp # from the environment
-  echo qf_xxx | qf login myapp   # piped stdin
-  qf login myapp qf_xxx --force  # explicit arg (discouraged)`,
+  qf login myapp                  # sign in through the browser
+  qf login myapp --no-browser     # sign in on another device, paste the code
+  qf login myapp --with-token     # paste a token at a hidden prompt
+  echo qfp_xxx | qf login myapp   # piped stdin
+  qf login myapp qfp_xxx --force  # explicit arg (discouraged)
+  QF_TOKEN=qfp_xxx qf myapp collect results.xml   # CI: no login step, nothing saved`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return c.runLogin(cmd, args, flags)
@@ -110,7 +113,13 @@ Examples:
 	return cmd
 }
 
-// runLogin validates the identifier and saves credentials for it. With no token
+// envLoginNoOp is what qf login prints, saving nothing, when QF_TOKEN is
+// set and no explicit token source was given.
+const envLoginNoOp = "QF_TOKEN is set: every qf command uses it directly and nothing is saved, so no login is needed."
+
+// runLogin validates the identifier and saves credentials for it. With QF_TOKEN
+// set and no explicit source (a token argument, --with-token or --no-browser) it
+// saves nothing: every command already uses QF_TOKEN (D9). With no token
 // supplied on a terminal it signs in through the browser; otherwise it resolves a
 // pasted token. An existing identifier is only replaced with --force or an
 // interactive confirmation, so a re-login can't silently discard a working token.
@@ -118,6 +127,12 @@ func (c *CLI) runLogin(cmd *cobra.Command, args []string, flags loginFlags) erro
 	id := args[0]
 	if err := auth.Validate(id); err != nil {
 		return err
+	}
+	// Stdin is not a source here: a non-terminal stdin cannot be told from a
+	// pipe without reading it, and a read can hang an agent's shell (F13).
+	if c.config.EnvToken != "" && len(args) < 2 && !flags.withToken && !flags.noBrowser {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), envLoginNoOp)
+		return nil
 	}
 	if flags.noBrowser {
 		if err := checkNoBrowser(args); err != nil {
@@ -142,20 +157,18 @@ func (c *CLI) runLogin(cmd *cobra.Command, args []string, flags loginFlags) erro
 }
 
 // useBrowserSignIn reports whether no token source was given and a person is at
-// the terminal: no token argument, no QF_TOKEN, no --with-token, stdin a TTY.
+// the terminal: no token argument, no --with-token, stdin a TTY.
 func useBrowserSignIn(args []string, flags loginFlags) bool {
-	return len(args) < 2 && os.Getenv("QF_TOKEN") == "" && !flags.withToken && stdinIsTerminal()
+	return len(args) < 2 && !flags.withToken && stdinIsTerminal()
 }
 
-// checkNoBrowser refuses --no-browser where it cannot apply: a token source
-// would be used instead (stdin would even be read for a token), or there is no
-// terminal to paste the code into.
+// checkNoBrowser refuses --no-browser where it cannot apply: a token argument
+// would be used instead, or there is no terminal to paste the code into (stdin
+// would even be read for a token).
 func checkNoBrowser(args []string) error {
 	switch {
 	case len(args) == 2:
 		return errors.New("--no-browser signs in through the browser and cannot be used with a token argument")
-	case os.Getenv("QF_TOKEN") != "":
-		return errors.New("--no-browser signs in through the browser, but QF_TOKEN is set: unset it, or drop --no-browser")
 	case !stdinIsTerminal():
 		return errors.New("--no-browser needs a terminal to paste the sign-in code into, and stdin is not one")
 	}
@@ -309,16 +322,14 @@ func (c *CLI) updateLocked(change func(*auth.Store) error) error {
 
 // resolveLoginToken resolves the API token WITHOUT requiring it on the command
 // line (where it leaks to the process list and shell history) — SEC-01. Order:
-// explicit argv (back-compat) → QF_TOKEN → hidden interactive prompt on a TTY →
-// piped stdin.
+// explicit argv (back-compat) → hidden interactive prompt on a TTY → piped
+// stdin. QF_TOKEN is not a source: commands read it directly and it is never
+// saved (D9).
 func resolveLoginToken(args []string) (string, error) {
 	// cobra.RangeArgs(1, 2) already bounds this, and the length check makes the index
 	// safe regardless; gosec's analysis cannot see through either.
 	if len(args) == 2 {
 		return args[1], nil //nolint:gosec // G602: guarded by the length check above
-	}
-	if t := os.Getenv("QF_TOKEN"); t != "" {
-		return t, nil
 	}
 	if stdinIsTerminal() {
 		return readHiddenToken()
