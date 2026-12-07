@@ -53,8 +53,9 @@ type ParserFactory interface {
 
 // ReportSender defines the interface for sending reports to the API
 type ReportSender interface {
-	// SendReport sends a report to the API
-	SendReport(ctx context.Context, report *domain.Launch) error
+	// SendReport sends a report to the API and returns the launch's sequence
+	// number from the server's answer, or 0 when the answer carries none.
+	SendReport(ctx context.Context, report *domain.Launch) (launchSeq int64, err error)
 	// UploadVideo uploads a local video file via the presigned-URL flow
 	// (POST /api/v1/attachments/upload-url, then PUT the bytes) and returns
 	// the resulting storageKey and the file's byte size.
@@ -139,12 +140,26 @@ type ConfigProvider interface {
 
 // ReportService defines the core business logic interface
 type ReportService interface {
-	// ProcessTestResults parses files and sends results to the API
-	ProcessTestResults(ctx context.Context, files []string, framework domain.Framework) error
+	// ProcessTestResults parses files and sends results to the API. The summary
+	// holds the parsed counts whenever parsing succeeded, even if the send then
+	// failed; Launch is 0 for a dry run, a failed send, or an answer without seq.
+	ProcessTestResults(ctx context.Context, files []string, framework domain.Framework) (UploadSummary, error)
 	// ParseTestResults parses files and returns the parsed report without sending
 	ParseTestResults(ctx context.Context, files []string, framework domain.Framework) (*domain.Launch, error)
 	// ValidateFiles validates that files can be parsed
 	ValidateFiles(ctx context.Context, files []string, framework domain.Framework) ([]ValidationResult, error)
+}
+
+// UploadSummary is what one collect run sent: the launch's sequence number
+// (0 when there is none) and the test counts summed over every suite. The JSON
+// names are the `collect --output json` line.
+type UploadSummary struct {
+	Launch  int64 `json:"launch"`
+	Total   int   `json:"total"`
+	Passed  int   `json:"passed"`
+	Failed  int   `json:"failed"`
+	Skipped int   `json:"skipped"`
+	Errors  int   `json:"errors"`
 }
 
 // ValidationResult represents the result of validating a file

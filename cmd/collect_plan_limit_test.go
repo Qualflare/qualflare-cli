@@ -510,8 +510,8 @@ func TestCollectPlanLimit_AcceptedUploadIsUnchanged(t *testing.T) {
 	}
 }
 
-// --output json is the CLI's one machine-readable collect output. It belongs to
-// --dry-run, which sends nothing, so the option cannot touch it.
+// --output json is the CLI's machine-readable collect output: the parsed report
+// under --dry-run, which sends nothing, and one summary line otherwise.
 func TestCollectPlanLimit_JSONOutputStaysValid(t *testing.T) {
 	refuse := refuseCollect(402, monthlyLimitBody)
 
@@ -533,14 +533,26 @@ func TestCollectPlanLimit_JSONOutputStaysValid(t *testing.T) {
 		}
 	})
 
-	t.Run("--output without --dry-run is still rejected", func(t *testing.T) {
+	// Without --dry-run, --output json prints one summary line. A refusal the
+	// option absorbed has no launch, so it is 0; the warning stays on stderr.
+	t.Run("--output without --dry-run prints launch 0 after an absorbed refusal", func(t *testing.T) {
 		res := runQF(t, refuse, nil, collectArgs(t, "--warn-on-plan-limit", "--output", "json")...)
 
-		if res.exit != exitGeneric {
-			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitGeneric, res.stderr)
+		if res.exit != exitOK {
+			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitOK, res.stderr)
 		}
-		if res.collects != 0 {
-			t.Errorf("sent %d reports, want 0", res.collects)
+		if res.collects != 1 {
+			t.Errorf("sent %d reports, want 1", res.collects)
+		}
+		const want = `{"launch":0,"total":1,"passed":1,"failed":0,"skipped":0,"errors":0}` + "\n"
+		if res.stdout != want {
+			t.Errorf("stdout = %q, want exactly %q", res.stdout, want)
+		}
+		if !strings.Contains(res.stderr, "warning: ") || !strings.Contains(res.stderr, notUploadedMarker) {
+			t.Errorf("stderr lacks the plan-limit warning:\n%s", res.stderr)
+		}
+		if strings.Contains(res.stderr, successMarker) {
+			t.Errorf("refused results reported as collected:\n%s", res.stderr)
 		}
 	})
 }

@@ -330,6 +330,9 @@ exits 0 instead of 4.`,
   # Output parsed results as JSON
   qf my-app collect results.xml --dry-run --output json
 
+  # Upload, then print the launch number and counts as one JSON line
+  qf my-app collect results.xml --output json
+
   # Do not fail the CI job when a plan limit refuses the upload
   qf my-app collect results.xml --warn-on-plan-limit`,
 		Args: cobra.MinimumNArgs(1),
@@ -372,7 +375,8 @@ exits 0 instead of 4.`,
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Parse files without sending")
 	cmd.Flags().BoolVar(&shard, "shard", false,
 		"Treat each input file as one parallel shard of the same run, numbered by argument position starting at 0 (requires 2+ files). Does not apply to a single file. WARNING: with a glob, files are numbered in lexical filename order (t1, t10, t100, t2, ...), which is NOT a stable per-shard identity — adding, renaming or losing a file shifts every later index. List the files explicitly, in shard order, when the index has to be stable across runs.")
-	cmd.Flags().StringVarP(&output, "output", "o", "", "Output format for dry-run (json)")
+	cmd.Flags().StringVarP(&output, "output", "o", "",
+		"Output format (json): with --dry-run the parsed report; otherwise one summary line on stdout after the upload")
 	cmd.Flags().StringVar(&uploadArtifacts, "upload-artifacts", "",
 		"Comma-separated artifact kinds to upload, ADDED to what is already uploaded by default: "+
 			strings.Join(domain.AllArtifactKinds(), ", ")+". Screenshots (image) upload by default; "+
@@ -712,21 +716,15 @@ func resolveFramework(format string) (domain.Framework, error) {
 	return framework, nil
 }
 
-// validateOutputOption rejects --output rather than silently ignoring it (API-01). It
-// only affects dry runs and only supports "json"; previously "--output yaml", or
-// "--output json" without --dry-run, just uploaded as normal with no hint that the flag
-// did nothing.
+// validateOutputOption rejects an unsupported --output rather than silently
+// ignoring it (API-01); previously "--output yaml" just uploaded as normal with no
+// hint that the flag did nothing. Only "json" is supported: with --dry-run it
+// prints the parsed report, otherwise one summary line after the upload.
 func validateOutputOption(opts collectOptions) error {
-	if opts.output == "" {
+	if opts.output == "" || opts.output == "json" {
 		return nil
 	}
-	if opts.output != "json" {
-		return fmt.Errorf("unsupported output format: %q (only 'json' is supported)", opts.output)
-	}
-	if !opts.dryRun {
-		return errors.New("--output only applies to --dry-run; add --dry-run to print the parsed report")
-	}
-	return nil
+	return fmt.Errorf("unsupported output format: %q (only 'json' is supported)", opts.output)
 }
 
 func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOptions) error {
@@ -795,27 +793,55 @@ func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOption
 		return c.printReportJSON(ctx, files, framework)
 	}
 
-	if err := c.reportService.ProcessTestResults(ctx, files, framework); err != nil {
+	summary, err := c.reportService.ProcessTestResults(ctx, files, framework)
+	if err != nil {
 		if reason, ok := planLimitReason(err); ok && opts.warnOnPlanLimit {
 			// Not printInfo: --quiet must not hide that the results are missing. And
 			// no success line follows, because nothing was collected.
 			c.warn("test results were NOT uploaded: this workspace has reached a plan limit. " +
 				"Not failing the build because --warn-on-plan-limit or QF_WARN_ON_PLAN_LIMIT is set. " +
 				"Reason from Qualflare: " + reason)
-			return nil
+			// The exit is 0, so a --output json reader still gets its line: the
+			// parsed counts with launch 0 (a failed send has no launch).
+			return c.printSummaryJSON(opts, summary)
 		}
 		return fmt.Errorf("failed to process test results: %w", err)
 	}
 
-	if !c.config.IsQuiet() {
-		if opts.dryRun {
-			c.printSuccess("Test results parsed successfully (dry run)")
-		} else {
-			c.printSuccess("Test results collected successfully")
-		}
+	// printSuccess is a no-op under --quiet.
+	switch {
+	case opts.dryRun:
+		c.printSuccess("Test results parsed successfully (dry run) (%s)", summaryCounts(summary))
+	case summary.Launch > 0:
+		c.printSuccess("Test results collected successfully (launch #%d; %s)", summary.Launch, summaryCounts(summary))
+	default:
+		c.printSuccess("Test results collected successfully (%s)", summaryCounts(summary))
 	}
 
-	return nil
+	return c.printSummaryJSON(opts, summary)
+}
+
+// summaryCounts is the counts part of collect's OK line, shared by the upload
+// and the dry-run line.
+func summaryCounts(s ports.UploadSummary) string {
+	return fmt.Sprintf("%d tests: %d passed, %d failed, %d skipped, %d errors",
+		s.Total, s.Passed, s.Failed, s.Skipped, s.Errors)
+}
+
+// printSummaryJSON writes the `--output json` line of an upload to stdout: one
+// JSON object, launch 0 when there is no launch number. It always prints when
+// asked, --quiet included, because stdout is the command's data. Dry runs never
+// get here with --output json: they print the parsed report instead.
+func (c *CLI) printSummaryJSON(opts collectOptions, s ports.UploadSummary) error {
+	if opts.output != "json" {
+		return nil
+	}
+	line, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("failed to marshal summary: %w", err)
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(line))
+	return err
 }
 
 // planLimitReason returns the server's reason when err is a refusal because of a

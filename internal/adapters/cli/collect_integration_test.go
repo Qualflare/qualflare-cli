@@ -28,9 +28,9 @@ type collectIntegrationSender struct {
 	uploadFileSize   int64
 }
 
-func (s *collectIntegrationSender) SendReport(_ context.Context, report *domain.Launch) error {
+func (s *collectIntegrationSender) SendReport(_ context.Context, report *domain.Launch) (int64, error) {
 	s.sendReportCalls = append(s.sendReportCalls, report)
-	return nil
+	return 1, nil
 }
 
 func (s *collectIntegrationSender) UploadAttachment(_ context.Context, data []byte, _, _ string) (string, int64, error) {

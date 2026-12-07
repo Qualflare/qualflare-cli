@@ -395,7 +395,7 @@ func allAttachments(l *domain.Launch) []domain.Attachment {
 }
 
 func storageFullLine(n int) string {
-	return fmt.Sprintf("storage is full: %d file(s) were not uploaded. %s\n", n, storageFullMsg)
+	return fmt.Sprintf("warning: storage is full: %d file(s) were not uploaded. %s\n", n, storageFullMsg)
 }
 
 // assertPlaceholders checks every attachment is the name-only row a failed
@@ -817,7 +817,7 @@ func TestProcessTestResults_StorageFull_PrintsOneLineAndStillSends(t *testing.T)
 	svc.parserFactory = fac
 	f := writeFile(t, t.TempDir(), "r.xml", "<x/>")
 
-	if err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
+	if _, err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
 		t.Fatalf("ProcessTestResults() = %v, want nil", err)
 	}
 	if sender.sent != 1 {
