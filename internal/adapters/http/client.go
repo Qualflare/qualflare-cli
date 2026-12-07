@@ -16,6 +16,7 @@ import (
 	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/core/ports"
 	"qualflare-cli/internal/version"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -386,6 +387,13 @@ func (c *Client) uploadBytes(ctx context.Context, body []byte, mimeType, filenam
 		return "", 0, c.buildAPIError("upload-url", resp)
 	}
 
+	// The URL must be https (or plain http to a loopback host), and redirects
+	// are not followed: the signed request and its bytes go only to the host
+	// the presign answer named (CLI-005).
+	if err := checkUploadURL(presign.UploadURL); err != nil {
+		return "", 0, &APIError{Op: "upload-put", Message: "invalid upload URL", Err: err}
+	}
+
 	// A bare resty.New() client, not c.resty: the PUT target is R2, not the
 	// Qualflare API, and must not carry the Authorization auth middleware that
 	// c.resty's request middleware attaches to every request — the presigned
@@ -395,7 +403,7 @@ func (c *Client) uploadBytes(ctx context.Context, body []byte, mimeType, filenam
 	// Assigned to a variable and closed explicitly (mirroring Client.Close's own
 	// c.resty.Close()) rather than chained inline — an ad-hoc client that is never
 	// closed leaks its connection pool on every upload.
-	putClient := resty.New()
+	putClient := resty.New().SetRedirectPolicy(resty.RedirectNoPolicy())
 	defer func() { _ = putClient.Close() }()
 
 	putResp, err := putClient.R().
@@ -404,6 +412,13 @@ func (c *Client) uploadBytes(ctx context.Context, body []byte, mimeType, filenam
 		SetBody(body).
 		Put(presign.UploadURL)
 	if err != nil {
+		// *url.Error's text carries the full presigned URL, signature
+		// included. Keep only its inner error (still a net.Error for a
+		// network failure or timeout, so the exit code stays 7).
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = fmt.Errorf("%s: %w", urlErr.Op, urlErr.Err)
+		}
 		return "", 0, &APIError{Op: "upload-put", Message: "failed to PUT bytes", Err: err}
 	}
 	if !putResp.IsStatusSuccess() {
@@ -411,6 +426,26 @@ func (c *Client) uploadBytes(ctx context.Context, body []byte, mimeType, filenam
 	}
 
 	return presign.StorageKey, size, nil
+}
+
+// checkUploadURL accepts an https URL, or a plain http one to a loopback host.
+// Its errors never quote the URL: the query is the signature.
+func checkUploadURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("cannot be parsed")
+	}
+	switch {
+	case u.Scheme == "https" && u.Host != "":
+		return nil
+	case u.Scheme == "http" && isLoopbackHost(u.Hostname()):
+		return nil
+	}
+	return fmt.Errorf("must be https, or http to a loopback host (got %s://%s)", u.Scheme, u.Hostname())
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
 }
 
 // newIdempotencyKey returns a random RFC 4122 v4 UUID string (≤255 chars, the
@@ -462,14 +497,26 @@ func (c *Client) Get(ctx context.Context, path string, params url.Values) (json.
 // formats it. resty invokes this callback BEFORE the formatter, on a copy of
 // the headers, so the mutation takes effect without touching the request and
 // the credential never reaches stderr (OBS-06).
+//
+// It also hides the presign answer's uploadUrl: the signed URL is itself a
+// credential for the storage bucket (CLI-005).
 func redactDebugLog(dl *resty.DebugLog) {
-	if dl == nil || dl.Request == nil || dl.Request.Header == nil {
+	if dl == nil {
+		return
+	}
+	if dl.Response != nil {
+		dl.Response.Body = uploadURLField.ReplaceAllString(dl.Response.Body, `"uploadUrl":"***REDACTED***"`)
+	}
+	if dl.Request == nil || dl.Request.Header == nil {
 		return
 	}
 	if dl.Request.Header.Get(authHeader) != "" {
 		dl.Request.Header.Set(authHeader, bearerPrefix+"***REDACTED***")
 	}
 }
+
+// uploadURLField matches the uploadUrl member of a JSON body, value included.
+var uploadURLField = regexp.MustCompile(`"uploadUrl"\s*:\s*"[^"]*"`)
 
 // buildAPIError creates an APIError from a non-success response
 func (c *Client) buildAPIError(op string, resp *resty.Response) *APIError {
