@@ -189,6 +189,8 @@ func runPreRun(t *testing.T, c *CLI, sub string) error {
 	parent := c.createIdentifierCommand("myapp", "")
 	child := &cobra.Command{Use: sub}
 	parent.AddCommand(child)
+	// Execute would set the context; the hook is called directly here.
+	child.SetContext(t.Context())
 	return parent.PersistentPreRunE(child, nil)
 }
 
@@ -448,4 +450,68 @@ func TestFreshToken_RefreshNetworkErrorExits7(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The revocation (up to logoutRevokeTimeout) runs after the store lock is
+// released, so other qf processes are not held up by a slow server, and a
+// failed revocation still removes the entry.
+func TestLogout_RevokesAfterReleasingLock(t *testing.T) {
+	origWait := auth.LockWait
+	t.Cleanup(func() { auth.LockWait = origWait })
+	origRevoke := revokeOAuth
+	t.Cleanup(func() { revokeOAuth = origRevoke })
+
+	t.Run("lock is free during revoke", func(t *testing.T) {
+		f := newFakeIssuer(t)
+		c, storePath := newCLIForLoginTest(t)
+		saveOAuthAlias(t, c, f.srv.URL, time.Now().Add(time.Hour))
+
+		auth.LockWait = 100 * time.Millisecond
+		var lockErr error
+		revoked := 0
+		revokeOAuth = func(ctx context.Context, _ oauth.Metadata, rt string) error {
+			revoked++
+			lockErr = auth.WithFileLockContext(ctx, storePath, func() error { return nil })
+			return nil
+		}
+
+		stderr, err := runLogoutCmd(t, c)
+		if err != nil {
+			t.Fatalf("logout: %v", err)
+		}
+		if revoked != 1 {
+			t.Fatalf("revocations = %d, want 1", revoked)
+		}
+		if lockErr != nil {
+			t.Errorf("lock during revoke: %v, want it free", lockErr)
+		}
+		if strings.Contains(stderr, "warning:") {
+			t.Errorf("stderr = %q, want no warning", stderr)
+		}
+		if _, ok := reloadEntry(t, storePath); ok {
+			t.Error("alias still saved after logout")
+		}
+	})
+
+	t.Run("failed revoke warns and removes", func(t *testing.T) {
+		f := newFakeIssuer(t)
+		c, storePath := newCLIForLoginTest(t)
+		saveOAuthAlias(t, c, f.srv.URL, time.Now().Add(time.Hour))
+
+		revokeOAuth = func(context.Context, oauth.Metadata, string) error {
+			return errors.New("server said no")
+		}
+
+		stderr, err := runLogoutCmd(t, c)
+		if err != nil {
+			t.Fatalf("logout: %v", err)
+		}
+		want := `warning: could not revoke the sign-in for "myapp" on the server (server said no); it was removed here anyway.`
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr = %q, want %q", stderr, want)
+		}
+		if _, ok := reloadEntry(t, storePath); ok {
+			t.Error("alias still saved after a failed revoke")
+		}
+	})
 }

@@ -293,15 +293,16 @@ func (c *CLI) saveReplacing(ctx context.Context, out io.Writer, id string, chang
 // saveLocked applies change to the store as it is on disk, under the store's
 // file lock, so a concurrent qf process writing another entry is not undone.
 func (c *CLI) saveLocked(change func(*auth.Store)) error {
-	return c.updateLocked(func(s *auth.Store) error { change(s); return nil })
+	return c.updateLocked(context.Background(), func(s *auth.Store) error { change(s); return nil })
 }
 
 // updateLocked is saveLocked for a change that can refuse: its error is
-// returned as it is and nothing is saved.
-func (c *CLI) updateLocked(change func(*auth.Store) error) error {
+// returned as it is and nothing is saved. Waiting for the lock ends when ctx is
+// done or after auth.LockWait.
+func (c *CLI) updateLocked(ctx context.Context, change func(*auth.Store) error) error {
 	path := c.store.Path()
 	var changeErr error
-	err := auth.WithFileLock(path, func() error {
+	err := auth.WithFileLockContext(ctx, path, func() error {
 		fresh, err := auth.Load(path)
 		if err != nil {
 			return err
