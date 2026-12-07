@@ -172,7 +172,7 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			if c.useEnvToken(identifier) {
+			if c.useEnvToken(cmd, identifier) {
 				return nil
 			}
 			c.activeID = identifier
