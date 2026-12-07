@@ -531,3 +531,92 @@ func TestParseRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+// getNotJSON answers every GET with a 200 carrying contentType and body, and
+// returns what Get gives back.
+func getNotJSON(t *testing.T, contentType, body string) (json.RawMessage, error) {
+	t.Helper()
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(body))
+	})
+	return c.Get(context.Background(), "/api/v1/suites", nil)
+}
+
+// wantNotJSON asserts err is the APIError a 2xx answer that is not JSON gives:
+// code response.not_json, status 200, op get (CLI-015).
+func wantNotJSON(t *testing.T, raw json.RawMessage, err error) *APIError {
+	t.Helper()
+	if raw != nil {
+		t.Errorf("Get() returned a %d-byte body, want nil", len(raw))
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("Get() error = %v, want an *APIError", err)
+	}
+	if apiErr.Code != CodeNotJSON || apiErr.StatusCode != http.StatusOK || apiErr.Op != "get" {
+		t.Errorf("APIError = {Op:%q Code:%q StatusCode:%d}, want {get %s 200}",
+			apiErr.Op, apiErr.Code, apiErr.StatusCode, CodeNotJSON)
+	}
+	return apiErr
+}
+
+// A captive portal answers 200 with an HTML page. It is an error that names
+// what came back, not data printed as if it were the API's answer (CLI-015).
+func TestGet_HTMLBodyIsError(t *testing.T) {
+	raw, err := getNotJSON(t, "text/html", "<html>captive portal</html>")
+	apiErr := wantNotJSON(t, raw, err)
+	for _, want := range []string{"expected JSON", "text/html", "captive portal"} {
+		if !strings.Contains(apiErr.Message, want) {
+			t.Errorf("Message = %q, want it to contain %q", apiErr.Message, want)
+		}
+	}
+}
+
+func TestGet_EmptyBodyIsError(t *testing.T) {
+	raw, err := getNotJSON(t, "", "")
+	apiErr := wantNotJSON(t, raw, err)
+	if !strings.Contains(apiErr.Message, "expected JSON") {
+		t.Errorf("Message = %q, want it to contain %q", apiErr.Message, "expected JSON")
+	}
+}
+
+func TestGet_TruncatedJSONIsError(t *testing.T) {
+	raw, err := getNotJSON(t, "application/json", `{"items":[`)
+	apiErr := wantNotJSON(t, raw, err)
+	if !strings.Contains(apiErr.Message, "application/json") {
+		t.Errorf("Message = %q, want it to name the content type", apiErr.Message)
+	}
+}
+
+func TestGet_ValidJSONUnchanged(t *testing.T) {
+	raw, err := getNotJSON(t, "application/json", `{"items":[]}`)
+	if err != nil {
+		t.Fatalf("Get() = %v, want nil", err)
+	}
+	if string(raw) != `{"items":[]}` {
+		t.Errorf("Get() body = %q, want the raw body", raw)
+	}
+}
+
+// The body quoted in the message is one line and clipped, so a large page
+// cannot flood stderr or forge a line of its own.
+func TestGet_NotJSONMessageIsOneLineAndClipped(t *testing.T) {
+	body := strings.Repeat("<p>portal\nline</p>\r\n", 10*1024/20)
+	raw, err := getNotJSON(t, "text/plain", body)
+	apiErr := wantNotJSON(t, raw, err)
+	for _, msg := range []string{apiErr.Message, apiErr.Error()} {
+		if len(msg) > 200 {
+			t.Errorf("message is %d bytes, want <= 200: %q", len(msg), msg)
+		}
+		if strings.ContainsAny(msg, "\r\n") {
+			t.Errorf("message spans lines: %q", msg)
+		}
+	}
+	if !strings.Contains(apiErr.Message, "portal") {
+		t.Errorf("Message = %q, want the start of the body", apiErr.Message)
+	}
+}

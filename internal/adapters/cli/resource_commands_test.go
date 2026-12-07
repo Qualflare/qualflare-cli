@@ -202,17 +202,6 @@ func TestFetchAndPrint_PropagatesAPIError(t *testing.T) {
 	}
 }
 
-// A non-JSON body must still be printed rather than turning into an error — the CLI
-// should not swallow a response just because it failed to indent.
-func TestFetchAndPrint_ToloeratesNonJSONBody(t *testing.T) {
-	c, api := newAPICLI(t)
-	api.body = `not json at all`
-
-	if err := c.fetchAndPrint(apiV1+"/suites", nil); err != nil {
-		t.Fatalf("fetchAndPrint with a non-JSON body = %v, want nil", err)
-	}
-}
-
 // The remaining list commands share newListCommand but each builds its own path and
 // filter set. This sweeps all of them so a wrong endpoint or a dropped filter is caught
 // — including the bracketed param names (severity[], status[]) the API expects, which

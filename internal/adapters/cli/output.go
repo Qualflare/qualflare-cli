@@ -34,11 +34,12 @@ func (c *CLI) fetchAndPrint(path string, params url.Values) error {
 		return err
 	}
 
-	// Pretty-print JSON
+	// Pretty-print JSON. The HTTP client already refuses a body that is not
+	// JSON (exit 7); there is no raw-print fallback, so nothing that is not
+	// JSON reaches stdout for a script to parse (CLI-015).
 	var buf bytes.Buffer
 	if err := json.Indent(&buf, data, "", "  "); err != nil {
-		_, _ = fmt.Fprintln(os.Stdout, string(data))
-		return nil
+		return fmt.Errorf("expected JSON but could not read the answer: %w", err)
 	}
 
 	_, _ = fmt.Fprintln(os.Stdout, buf.String())

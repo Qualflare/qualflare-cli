@@ -487,10 +487,51 @@ func (c *Client) Get(ctx context.Context, path string, params url.Values) (json.
 	}
 
 	if resp.IsStatusSuccess() {
-		return resp.Bytes(), nil
+		body := resp.Bytes()
+		if !json.Valid(body) {
+			return nil, notJSONError("get", resp)
+		}
+		return body, nil
 	}
 
 	return nil, c.buildAPIError("get", resp)
+}
+
+// notJSONQuoteRunes is how much of a body that is not JSON the error quotes,
+// and notJSONTypeRunes how much of its content type: enough to recognise a
+// captive portal or a proxy page, short enough for one line of stderr.
+const (
+	notJSONQuoteRunes = 120
+	notJSONTypeRunes  = 40
+)
+
+// notJSONError is the error for a 2xx answer that is empty or not valid JSON:
+// a captive portal, a proxy's login page or a body cut short. It names the
+// content type and quotes the start of the body on one line (CLI-015).
+func notJSONError(op string, resp *resty.Response) *APIError {
+	contentType := clipRunes(strings.TrimSpace(oneLine(resp.Header().Get("Content-Type"))), notJSONTypeRunes)
+	if contentType == "" {
+		contentType = "no content type"
+	}
+	quote := clipRunes(strings.TrimSpace(oneLine(string(resp.Bytes()))), notJSONQuoteRunes)
+	if quote == "" {
+		quote = "(empty body)"
+	}
+	return &APIError{
+		Op:         op,
+		Code:       CodeNotJSON,
+		StatusCode: resp.StatusCode(),
+		Message:    fmt.Sprintf("expected JSON but got %s: %s", contentType, quote),
+	}
+}
+
+// clipRunes cuts s to at most n runes, marking a cut with "...".
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "..."
 }
 
 // redactDebugLog strips the API token from a --debug log entry before resty
