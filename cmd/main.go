@@ -105,13 +105,15 @@ func run() int {
 	// Initialize parser factory
 	parserFactory := factory.NewParserFactory()
 
-	// Initialize HTTP client. A 401 asks the CLI for a refreshed OAuth token
-	// (cliApp is assigned below, before any command runs).
+	// Initialize HTTP client. A 401 asks the CLI for a refreshed OAuth token,
+	// and for the sign-in hint its error shows (cliApp is assigned below,
+	// before any command runs).
 	var cliApp *cli.CLI
-	httpClient := qfhttp.NewHTTPClient(cfg, qfhttp.WithUnauthorizedRetry(
-		func(ctx context.Context, rejected string) (string, error) {
+	httpClient := qfhttp.NewHTTPClient(cfg,
+		qfhttp.WithUnauthorizedRetry(func(ctx context.Context, rejected string) (string, error) {
 			return cliApp.RetryUnauthorized(ctx, rejected)
-		}))
+		}),
+		qfhttp.WithLoginHint(func() string { return cliApp.LoginHint() }))
 	defer httpClient.Close()
 
 	// Initialize report service

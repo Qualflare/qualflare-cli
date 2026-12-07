@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ type stubConfig struct {
 	debug    bool
 	verbose  bool
 	retryMax int
+	maxDelay time.Duration // 0 means 2ms
 	timeout  time.Duration // 0 means 5s
 }
 
@@ -43,7 +46,11 @@ func (c *stubConfig) GetBranch() string                   { return "main" }
 func (c *stubConfig) GetCommit() string                   { return "abc123" }
 func (c *stubConfig) GetCommitMessage() string            { return "" }
 func (c *stubConfig) GetRetryConfig() (int, time.Duration, time.Duration) {
-	return c.retryMax, time.Millisecond, 2 * time.Millisecond
+	maxDelay := c.maxDelay
+	if maxDelay == 0 {
+		maxDelay = 2 * time.Millisecond
+	}
+	return c.retryMax, time.Millisecond, maxDelay
 }
 func (c *stubConfig) GetTimeout() time.Duration {
 	if c.timeout > 0 {
@@ -362,12 +369,12 @@ func TestAPIError_Error(t *testing.T) {
 		{
 			"status and request id",
 			&APIError{Op: "send", Message: "nope", StatusCode: 401, RequestID: "req-1"},
-			[]string{"send: nope", "status: 401", "run 'qf login <id>' to sign in again", "request_id: req-1"},
+			[]string{"send: nope", "status: 401", "sign in again with 'qf login <identifier>'", "request_id: req-1"},
 		},
 		{
-			"forbidden hint",
-			&APIError{Op: "get", Message: "denied", StatusCode: 403},
-			[]string{"get: denied", "lacks access"},
+			"forbidden hint when the server sent no message",
+			&APIError{Op: "get", Message: "API request failed with status 403", StatusCode: 403, GenericMessage: true},
+			[]string{"get: API request failed with status 403", "access denied for this token or project"},
 		},
 		{
 			"payment hint",
@@ -450,5 +457,77 @@ func TestAPIError_Unwrap(t *testing.T) {
 	}
 	if got := (&APIError{}).Unwrap(); got != nil {
 		t.Errorf("Unwrap() with no cause = %v, want nil", got)
+	}
+}
+
+// TestClient_RetryAfterCap (CLI-002): a Retry-After longer than the client's
+// maximum retry delay fails fast with one request instead of sleeping; a short,
+// missing or unreadable one keeps the normal retries.
+func TestClient_RetryAfterCap(t *testing.T) {
+	cases := []struct {
+		name       string
+		retryAfter string
+		wantCalls  int
+	}{
+		{"seconds above the cap", "1", 1},
+		{"zero seconds", "0", 4},
+		{"no header", "", 4},
+		{"HTTP date an hour ahead", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat), 1},
+		{"unreadable", "banana", 4},
+		{"too large to hold", "99999999999", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			defer srv.Close()
+			c := NewHTTPClient(&stubConfig{endpoint: srv.URL, retryMax: 3, maxDelay: 200 * time.Millisecond})
+			defer c.Close()
+
+			start := time.Now()
+			_, err := c.Get(context.Background(), "/api/v1/suites", nil)
+			elapsed := time.Since(start)
+
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests {
+				t.Fatalf("Get() error = %v, want a 429 APIError (exit 7)", err)
+			}
+			if got := int(calls.Load()); got != tc.wantCalls {
+				t.Errorf("requests = %d, want %d", got, tc.wantCalls)
+			}
+			if tc.wantCalls == 1 && elapsed >= 500*time.Millisecond {
+				t.Errorf("took %v, want a fail-fast answer under 500ms", elapsed)
+			}
+		})
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		in     string
+		want   time.Duration
+		wantOK bool
+	}{
+		{"", 0, false},
+		{"banana", 0, false},
+		{"-5", 0, false},
+		{" 2 ", 2 * time.Second, true},
+		{"99999999999", math.MaxInt64, true},
+		{"999999999999999999999999", math.MaxInt64, true},
+		{now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second, true},
+		{now.Add(-time.Hour).Format(http.TimeFormat), 0, true},
+	}
+	for _, tc := range cases {
+		got, ok := parseRetryAfter(tc.in, now)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("parseRetryAfter(%q) = %v, %v; want %v, %v", tc.in, got, ok, tc.want, tc.wantOK)
+		}
 	}
 }

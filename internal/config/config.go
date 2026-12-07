@@ -491,12 +491,18 @@ func (c *Config) GetArtifactsDir() string {
 	return c.ArtifactsDir
 }
 
+// NoTokenMessage is the error a command that needs a token shows when none
+// is loaded. It names both ways to supply one and never shows the token as an
+// argument (CLI-003).
+const NoTokenMessage = "no token loaded: set QF_TOKEN in the environment, or run 'qf login <identifier>' " +
+	"(the token is read from a prompt or standard input, never as an argument; qf login no longer reads QF_TOKEN)"
+
 // Validate validates the configuration
 func (c *Config) Validate() error {
 	if !c.DryRun && c.APIKey == "" {
 		return &ValidationError{
 			Field:   "api_key",
-			Message: "no token loaded; run 'qf login <identifier>' first",
+			Message: NoTokenMessage,
 		}
 	}
 	if c.RetryMax > maxRetryCount {

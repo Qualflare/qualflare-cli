@@ -67,6 +67,16 @@ func (c *CLI) warn(msg string) {
 	_, _ = fmt.Fprintln(out, "warning: "+msg)
 }
 
+// LoginHint is the HTTP client's 401 hint (qfhttp.WithLoginHint): sign in
+// again under the identifier the command runs as. With no identifier it is
+// "", and the client keeps its generic hint.
+func (c *CLI) LoginHint() string {
+	if c.activeID == "" {
+		return ""
+	}
+	return "run 'qf login " + c.activeID + "' to sign in again"
+}
+
 // RetryUnauthorized is the HTTP client's 401 hook. For an OAuth alias it
 // refreshes the token the server rejected (unless another process already
 // has) and returns the new one; for a pasted token, or with no alias
