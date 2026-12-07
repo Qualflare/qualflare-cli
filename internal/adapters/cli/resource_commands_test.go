@@ -240,9 +240,9 @@ func TestResourceListCommands_PathsAndFilters(t *testing.T) {
 		},
 		{
 			"launches", (*CLI).createLaunchesCommand,
-			[]string{"list", "--milestone", "3", "--environment", "prod"},
+			[]string{"list", "--milestone", "3", "--environment", "env-uid-1"},
 			apiV1 + "/launches",
-			map[string]string{"milestone": "3", "environments": "prod"},
+			map[string]string{"milestone": "3", "environments": "env-uid-1"},
 		},
 	}
 	for _, tt := range tests {

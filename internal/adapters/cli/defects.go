@@ -23,8 +23,9 @@ func (c *CLI) createDefectsCommand() *cobra.Command {
 
 	var severity, status []string
 	cmd.AddCommand(c.newListCommand(listSpec{
-		short:     "List defects",
-		paginated: true,
+		short:      "List defects",
+		paginated:  true,
+		sortFields: []string{"seq", "name", "severity", "status", "category", "environment", "createdAt", "updatedAt"},
 		registerFilters: func(lc *cobra.Command) {
 			lc.Flags().StringSliceVar(&severity, "severity", nil, "Filter by severity (critical,high,medium,low)")
 			lc.Flags().StringSliceVar(&status, "status", nil, "Filter by status (active,closed,...)")

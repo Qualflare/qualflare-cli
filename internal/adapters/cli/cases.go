@@ -28,8 +28,9 @@ func (c *CLI) createCasesCommand() *cobra.Command {
 	// Unpaginated: the suite-cases endpoint returns the whole suite, so no --page flag
 	// (SYNC-08). --suite is required and the path is suite-scoped.
 	cmd.AddCommand(c.newListCommand(listSpec{
-		short:     "List test cases in a suite",
-		paginated: false,
+		short:      "List test cases in a suite",
+		paginated:  false,
+		sortFields: []string{"seq", "name", "createdAt", "updatedAt", "flakyScore", "position"},
 		registerFilters: func(lc *cobra.Command) {
 			lc.Flags().IntVar(&suiteSeq, "suite", 0, "Suite sequence number (required)")
 			lc.Flags().StringVar(&query, "query", "", "Search query")

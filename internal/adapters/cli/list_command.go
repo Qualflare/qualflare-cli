@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -17,6 +18,9 @@ type listSpec struct {
 	// paginated is false for the one endpoint that does not paginate (cases-by-suite);
 	// that command then gets no --page flag rather than advertising a silent no-op.
 	paginated bool
+	// sortFields names the fields the endpoint sorts by, for the --sort-by help. They are
+	// not validated here: the server and the docs stay the source of truth (CLI-016).
+	sortFields []string
 	// registerFilters adds the resource-specific filter flags (severity, query, ...).
 	// It closes over the caller's flag variables, which buildRequest reads.
 	registerFilters func(cmd *cobra.Command)
@@ -42,7 +46,9 @@ func (c *CLI) newListCommand(spec listSpec) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			params := url.Values{}
 			if spec.paginated {
-				addPagination(params, page)
+				if err := addPagination(params, page, cmd.Flags().Changed("page")); err != nil {
+					return err
+				}
 			}
 			addSorting(params, sortBy, sortDesc, cmd.Flags().Changed("sort-desc"))
 			path, err := spec.buildRequest(cmd, params)
@@ -56,7 +62,11 @@ func (c *CLI) newListCommand(spec listSpec) *cobra.Command {
 	if spec.paginated {
 		listCmd.Flags().IntVar(&page, "page", 0, "Page number")
 	}
-	listCmd.Flags().StringVar(&sortBy, "sort-by", "", "Sort by field")
+	sortUsage := "Sort by field"
+	if len(spec.sortFields) > 0 {
+		sortUsage += ": " + strings.Join(spec.sortFields, ", ")
+	}
+	listCmd.Flags().StringVar(&sortBy, "sort-by", "", sortUsage)
 	listCmd.Flags().BoolVar(&sortDesc, "sort-desc", false, "Sort in descending order")
 	if spec.registerFilters != nil {
 		spec.registerFilters(listCmd)

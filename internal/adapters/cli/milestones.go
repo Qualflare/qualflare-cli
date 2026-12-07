@@ -20,8 +20,9 @@ func (c *CLI) createMilestonesCommand() *cobra.Command {
 
 	var query string
 	cmd.AddCommand(c.newListCommand(listSpec{
-		short:     "List milestones",
-		paginated: true,
+		short:      "List milestones",
+		paginated:  true,
+		sortFields: []string{"seq", "name", "duesAt", "createdAt", "updatedAt"},
 		registerFilters: func(lc *cobra.Command) {
 			lc.Flags().StringVar(&query, "query", "", "Search query")
 		},

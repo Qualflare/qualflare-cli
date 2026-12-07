@@ -46,11 +46,21 @@ func (c *CLI) fetchAndPrint(path string, params url.Values) error {
 	return nil
 }
 
-// addListFlags adds common list flags (page, sort-by, sort-desc) to a command's params builder.
-func addPagination(params url.Values, page int) {
-	if page > 0 {
-		params.Set("page", strconv.Itoa(page))
+// maxPage is the highest --page a list command accepts.
+const maxPage = 1000
+
+// addPagination sends page only when the user set --page, so the server's own default
+// applies otherwise (API-02). A set value outside 1..maxPage is an error rather than
+// being dropped: a script looping over pages would never advance (CLI-016).
+func addPagination(params url.Values, page int, set bool) error {
+	if !set {
+		return nil
 	}
+	if page < 1 || page > maxPage {
+		return fmt.Errorf("--page must be between 1 and %d, got %d", maxPage, page)
+	}
+	params.Set("page", strconv.Itoa(page))
+	return nil
 }
 
 // addSorting adds the sortBy/sortDir query params. sortDir is sent ONLY when the user
