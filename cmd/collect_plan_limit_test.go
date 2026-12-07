@@ -39,8 +39,9 @@ type qfResult struct {
 	exit       int
 	stdout     string
 	stderr     string
-	collects   int32 // POSTs to /collect
-	uploadURLs int32 // POSTs to /attachments/upload-url
+	collects   int32  // POSTs to /collect
+	uploadURLs int32  // POSTs to /attachments/upload-url
+	apiURL     string // QF_API_URL for the run: the stub's origin
 }
 
 // refuseCollect answers every /collect with the given status and body.
@@ -71,15 +72,43 @@ func writeReports(t *testing.T, names ...string) []string {
 	return paths
 }
 
+// runOpts is one in-process qf run.
+type runOpts struct {
+	// handler answers the API; nil leaves the API unreachable (a closed port).
+	handler http.Handler
+	// env is applied on top of a clean environment.
+	env map[string]string
+	// args is the full argv after "qf"; nothing is prefixed.
+	args []string
+	// saveDemoToken saves a pasted "demo" entry into the store first.
+	saveDemoToken bool
+	// seed edits the store after saveDemoToken and before it is saved.
+	seed func(t *testing.T, s *auth.Store)
+}
+
 // runQF runs `qf demo <args...>` in-process against handler, with env applied on
-// top of a clean environment. A nil handler leaves the API unreachable.
+// top of a clean environment and a pasted "demo" entry saved. A nil handler
+// leaves the API unreachable.
 func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...string) qfResult {
+	t.Helper()
+	return runQFWith(t, runOpts{
+		handler:       handler,
+		env:           env,
+		args:          append([]string{"demo"}, args...),
+		saveDemoToken: true,
+	})
+}
+
+// runQFWith runs `qf <opts.args...>` in-process. The store is written only when
+// opts saves or seeds an entry, so a run without either starts with no
+// config.toml at all.
+func runQFWith(t *testing.T, opts runOpts) qfResult {
 	t.Helper()
 
 	var res qfResult
 	var srv *httptest.Server
 	apiURL := ""
-	if handler == nil {
+	if opts.handler == nil {
 		closed := httptest.NewServer(http.NotFoundHandler())
 		apiURL = closed.URL
 		closed.Close()
@@ -91,11 +120,12 @@ func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...st
 			case "/api/v1/attachments/upload-url":
 				atomic.AddInt32(&res.uploadURLs, 1)
 			}
-			handler.ServeHTTP(w, r)
+			opts.handler.ServeHTTP(w, r)
 		}))
 		t.Cleanup(srv.Close)
 		apiURL = srv.URL
 	}
+	res.apiURL = apiURL
 
 	home := t.TempDir()
 	for key, value := range map[string]string{
@@ -108,24 +138,35 @@ func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...st
 		"QF_QUIET":              "",
 		"QF_VERBOSE":            "",
 		"QF_DEBUG":              "",
+		// An ambient value in a developer's or CI's shell must not leak in.
+		"QF_TOKEN":       "",
+		"QF_TIMEOUT":     "",
+		"QF_ALLOW_EMPTY": "",
 	} {
 		t.Setenv(key, value)
 	}
-	for key, value := range env {
+	for key, value := range opts.env {
 		t.Setenv(key, value)
 	}
 
-	storePath, err := auth.DefaultPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := auth.Load(storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.Set("demo", "qf_test_token")
-	if err := store.Save(); err != nil {
-		t.Fatal(err)
+	if opts.saveDemoToken || opts.seed != nil {
+		storePath, err := auth.DefaultPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := auth.Load(storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.saveDemoToken {
+			store.Set("demo", "qf_test_token")
+		}
+		if opts.seed != nil {
+			opts.seed(t, store)
+		}
+		if err := store.Save(); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	stdoutFile, err := os.CreateTemp(t.TempDir(), "stdout")
@@ -140,7 +181,7 @@ func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...st
 	defer func() { _ = stderrFile.Close() }()
 
 	oldArgs, oldStdout, oldStderr := os.Args, os.Stdout, os.Stderr
-	os.Args = append([]string{"qf", "demo"}, args...)
+	os.Args = append([]string{"qf"}, opts.args...)
 	os.Stdout, os.Stderr = stdoutFile, stderrFile
 	defer func() { os.Args, os.Stdout, os.Stderr = oldArgs, oldStdout, oldStderr }()
 
