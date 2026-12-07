@@ -80,7 +80,8 @@ type runOpts struct {
 	env map[string]string
 	// args is the full argv after "qf"; nothing is prefixed.
 	args []string
-	// saveDemoToken saves a pasted "demo" entry into the store first.
+	// saveDemoToken saves a pasted "demo" entry into the store first, bound to
+	// the stub's endpoint.
 	saveDemoToken bool
 	// seed edits the store after saveDemoToken and before it is saved.
 	seed func(t *testing.T, s *auth.Store)
@@ -159,7 +160,7 @@ func runQFWith(t *testing.T, opts runOpts) qfResult {
 			t.Fatal(err)
 		}
 		if opts.saveDemoToken {
-			store.Set("demo", "qf_test_token")
+			store.SetBound("demo", "qf_test_token", apiURL)
 		}
 		if opts.seed != nil {
 			opts.seed(t, store)
