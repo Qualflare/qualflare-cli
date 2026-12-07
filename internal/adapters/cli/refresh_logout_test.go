@@ -5,15 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/oauth2"
 
 	"qualflare-cli/internal/auth"
 	"qualflare-cli/internal/oauth"
@@ -394,5 +398,54 @@ func TestPreRun_TransientRefreshFailureUsesTheValidToken(t *testing.T) {
 	if !strings.HasPrefix(stderr.String(), "warning: could not refresh the sign-in for \"myapp\"") ||
 		strings.Contains(stderr.String(), "at-0") || strings.Contains(stderr.String(), "rt-0") {
 		t.Errorf("stderr = %q, want a warning that names no token", stderr.String())
+	}
+}
+
+// TestFreshToken_RefreshNetworkErrorExits7 (CLI-004) checks the error chain a
+// failed refresh of an expired sign-in returns, so that exitCodeForError (package
+// main, which cannot be imported here; its rows for the same shapes are in
+// cmd/main_test.go) can tell a network failure or an auth server 5xx (exit 7)
+// from an ended sign-in (exit 3) and any other refusal (exit 1).
+func TestFreshToken_RefreshNetworkErrorExits7(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+	unavailable := &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusServiceUnavailable}}
+	badRequest := &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusBadRequest}, ErrorCode: "invalid_request"}
+	invalidGrant := &oauth2.RetrieveError{Response: &http.Response{StatusCode: http.StatusBadRequest}, ErrorCode: "invalid_grant"}
+
+	cases := []struct {
+		name                       string
+		seamErr                    error
+		netErr, retrieve5xx, ended bool
+	}{
+		{"connection refused", fmt.Errorf("refresh the sign-in: %w", refused), true, false, false},
+		{"auth server 503", fmt.Errorf("refresh the sign-in: %w", unavailable), false, true, false},
+		{"invalid_grant", fmt.Errorf("%w: %w", oauth.ErrInvalidGrant, invalidGrant), false, false, true},
+		{"400 with another code", fmt.Errorf("refresh the sign-in: %w", badRequest), false, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := stubRefreshHooks(t)
+			h.err = tc.seamErr
+			c, _ := newCLIForLoginTest(t)
+			// Expired: FreshToken only warns while the current token is valid.
+			saveOAuthAlias(t, c, testMetadata.Issuer, time.Now().Add(-time.Minute))
+
+			_, err := c.tokenFor(t.Context(), "myapp", false, "")
+			if err == nil {
+				t.Fatal("tokenFor = nil error, want the refresh failure")
+			}
+			var ne net.Error
+			if got := errors.As(err, &ne); got != tc.netErr {
+				t.Errorf("errors.As(net.Error) = %v, want %v; err = %v", got, tc.netErr, err)
+			}
+			var re *oauth2.RetrieveError
+			got5xx := errors.As(err, &re) && re.Response != nil && re.Response.StatusCode >= 500
+			if got5xx != tc.retrieve5xx {
+				t.Errorf("RetrieveError 5xx = %v, want %v; err = %v", got5xx, tc.retrieve5xx, err)
+			}
+			if got := errors.Is(err, auth.ErrSignInAgain); got != tc.ended {
+				t.Errorf("errors.Is(ErrSignInAgain) = %v, want %v; err = %v", got, tc.ended, err)
+			}
+		})
 	}
 }

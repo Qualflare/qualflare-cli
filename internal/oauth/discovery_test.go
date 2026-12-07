@@ -126,6 +126,19 @@ func TestDiscover_Refusals(t *testing.T) {
 	}
 }
 
+// Metadata that names another issuer is an origin mismatch, which the CLI maps
+// to exit 3.
+func TestDiscover_IssuerMismatchIsOriginMismatch(t *testing.T) {
+	srv := metadataServer(t, func(base string) map[string]any {
+		d := goodDoc(base)
+		d["issuer"] = "https://evil.example"
+		return d
+	})
+	if _, err := Discover(t.Context(), srv.URL); !errors.Is(err, ErrOriginMismatch) {
+		t.Errorf("Discover = %v, want an error that is ErrOriginMismatch", err)
+	}
+}
+
 func TestDiscover_DoesNotFollowRedirects(t *testing.T) {
 	target := metadataServer(t, goodDoc)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -314,8 +314,8 @@ func TestCollectPlanLimit_OptionLeavesOtherFailuresAlone(t *testing.T) {
 
 	t.Run("network error", func(t *testing.T) {
 		res := runQF(t, nil, nil, collectArgs(t, "--warn-on-plan-limit")...)
-		if res.exit != exitGeneric {
-			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitGeneric, res.stderr)
+		if res.exit != exitTransient {
+			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitTransient, res.stderr)
 		}
 		if strings.Contains(res.stderr, notUploadedMarker) {
 			t.Errorf("must not be treated as a plan limit:\n%s", res.stderr)

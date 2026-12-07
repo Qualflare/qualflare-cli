@@ -1,13 +1,22 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
+	"syscall"
 	"testing"
+
+	"golang.org/x/oauth2"
 
 	qfhttp "qualflare-cli/internal/adapters/http"
 	"qualflare-cli/internal/auth"
+	"qualflare-cli/internal/oauth"
 )
 
 // TestExitCodeForError (API-04) pins the CI-facing exit-code contract: transient
@@ -42,6 +51,56 @@ func TestExitCodeForError(t *testing.T) {
 	// A non-API error is generic.
 	if got := exitCodeForError(errors.New("boom")); got != exitGeneric {
 		t.Errorf("non-API error: exit code = %d, want %d", got, exitGeneric)
+	}
+}
+
+// TestExitCodeForError_Transient (CLI-004) pins the failures that never reached
+// an HTTP status: a network error, a timeout, a lock wait or a 200 answer that is
+// not JSON exits 7 (retry later), while Ctrl-C and anything unclassified exit 1
+// and an origin mismatch exits 3.
+func TestExitCodeForError_Transient(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+	retrieve := func(status int, code string) *oauth2.RetrieveError {
+		return &oauth2.RetrieveError{Response: &http.Response{StatusCode: status}, ErrorCode: code}
+	}
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"connection refused inside an APIError",
+			fmt.Errorf("x: %w", &qfhttp.APIError{Op: "get", Message: "failed to send request", Err: refused}), exitTransient},
+		{"url.Error deadline", &url.Error{Op: "Get", URL: "https://x", Err: context.DeadlineExceeded}, exitTransient},
+		{"bare deadline", context.DeadlineExceeded, exitTransient},
+		{"DNS timeout", fmt.Errorf("sign in: %w", &net.DNSError{IsTimeout: true}), exitTransient},
+		{"unexpected EOF", fmt.Errorf("read: %w", io.ErrUnexpectedEOF), exitTransient},
+		{"lock wait timeout", fmt.Errorf("lock: %w", auth.ErrLockTimeout), exitTransient},
+		{"200 that is not JSON",
+			&qfhttp.APIError{Op: "get", Code: qfhttp.CodeNotJSON, StatusCode: 200}, exitTransient},
+
+		{"Ctrl-C", context.Canceled, exitGeneric},
+		{"Ctrl-C during a request", &url.Error{Op: "Get", URL: "https://x", Err: context.Canceled}, exitGeneric},
+		{"400", &qfhttp.APIError{StatusCode: 400}, exitGeneric},
+		{"unclassified", errors.New("boom"), exitGeneric},
+
+		{"origin mismatch", fmt.Errorf("x: %w", oauth.ErrOriginMismatch), exitAuth},
+
+		// A failed refresh, wrapped as auth.FreshToken wraps it; the cli package
+		// test TestFreshToken_RefreshNetworkErrorExits7 checks the chain itself.
+		{"refresh: connection refused",
+			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("refresh the sign-in: %w", refused)), exitTransient},
+		{"refresh: auth server 503",
+			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("refresh the sign-in: %w", retrieve(503, ""))), exitTransient},
+		{"refresh: auth server 429",
+			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("refresh the sign-in: %w", retrieve(429, ""))), exitTransient},
+		{"refresh: sign-in ended", fmt.Errorf("refresh the sign-in for %q: %w", "myapp", auth.ErrSignInAgain), exitAuth},
+		{"refresh: 400 with another code",
+			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("refresh the sign-in: %w", retrieve(400, "invalid_request"))), exitGeneric},
+	}
+	for _, tc := range cases {
+		if got := exitCodeForError(tc.err); got != tc.want {
+			t.Errorf("%s: exit code = %d, want %d (err: %v)", tc.name, got, tc.want, tc.err)
+		}
 	}
 }
 

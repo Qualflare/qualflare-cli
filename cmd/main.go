@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
+
+	"golang.org/x/oauth2"
 
 	"qualflare-cli/internal/adapters/cli"
 	qfhttp "qualflare-cli/internal/adapters/http"
@@ -14,30 +18,48 @@ import (
 	"qualflare-cli/internal/auth"
 	"qualflare-cli/internal/config"
 	"qualflare-cli/internal/core/services"
+	"qualflare-cli/internal/exitcode"
+	"qualflare-cli/internal/oauth"
 )
 
-// Exit codes let CI distinguish failure classes (API-04): a transient network
-// blip is retryable, a bad token or quota wall is not.
+// Exit codes let CI and agents tell failure classes apart (API-04, CLI-004):
+// 7 is temporary (retry later; a failed upload may already be recorded, so
+// check the project's launches before uploading again), while a rejected token,
+// a plan limit or a missing resource will fail the same way again. The codes and
+// their meanings live in internal/exitcode; these aliases keep the names the
+// tests use.
 //
 // collect --warn-on-plan-limit handles one 402 itself, the plan-limit refusal, and
 // returns no error for it, so that run exits 0 without reaching exitCodeForError.
 const (
-	exitOK        = 0
-	exitGeneric   = 1
-	exitAuth      = 3 // 401 — token invalid/expired
-	exitForbidden = 4 // 402/403 — quota/payment or access denied
-	exitNotFound  = 5 // 404
-	exitTransient = 7 // 429 / 5xx — safe to retry
+	exitOK        = exitcode.OK
+	exitGeneric   = exitcode.Generic
+	exitAuth      = exitcode.Auth      // 401, sign-in ended, issuer or endpoint mismatch
+	exitForbidden = exitcode.Forbidden // 402/403 — plan limit or access denied
+	exitNotFound  = exitcode.NotFound  // 404
+	exitTransient = exitcode.Transient // 429, 5xx, network error, timeout — retry later
 )
 
-// exitCodeForError maps an error (unwrapping to *qfhttp.APIError) to an exit code.
+// exitCodeForError maps an error to an exit code. The checks run in order:
+//   - an ended OAuth sign-in or an origin mismatch is a rejected token (3);
+//   - an APIError for a 2xx answer that is not JSON is transient (7), checked
+//     before the status switch because it carries status 200;
+//   - an APIError with a status maps by status, an unmapped one to 1;
+//   - an auth server answering 429 or 5xx (discovery, refresh) is transient (7);
+//   - Ctrl-C is not retryable (1), checked before net.Error because a
+//     *url.Error wrapping context.Canceled is a net.Error;
+//   - a lock wait timeout, a deadline, a truncated answer or any network error
+//     is transient (7);
+//   - anything else is 1.
 func exitCodeForError(err error) int {
-	// An OAuth sign-in that can no longer be refreshed is a rejected token.
-	if errors.Is(err, auth.ErrSignInAgain) {
+	if errors.Is(err, auth.ErrSignInAgain) || errors.Is(err, oauth.ErrOriginMismatch) {
 		return exitAuth
 	}
 	var apiErr *qfhttp.APIError
 	if errors.As(err, &apiErr) {
+		if apiErr.Code == qfhttp.CodeNotJSON {
+			return exitTransient
+		}
 		switch {
 		case apiErr.StatusCode == http.StatusUnauthorized:
 			return exitAuth
@@ -47,7 +69,23 @@ func exitCodeForError(err error) int {
 			return exitNotFound
 		case apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= 500:
 			return exitTransient
+		case apiErr.StatusCode > 0:
+			return exitGeneric
 		}
+	}
+	var retrieveErr *oauth2.RetrieveError
+	if errors.As(err, &retrieveErr) && retrieveErr.Response != nil {
+		if sc := retrieveErr.Response.StatusCode; sc == http.StatusTooManyRequests || sc >= 500 {
+			return exitTransient
+		}
+	}
+	if errors.Is(err, context.Canceled) {
+		return exitGeneric
+	}
+	var netErr net.Error
+	if errors.Is(err, auth.ErrLockTimeout) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr) {
+		return exitTransient
 	}
 	return exitGeneric
 }

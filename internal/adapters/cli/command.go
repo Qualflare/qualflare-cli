@@ -193,6 +193,9 @@ func (e issuerMismatchError) Error() string {
 		". Unset QF_API_URL, or run qf login " + e.id + " again."
 }
 
+// Is makes the mismatch an oauth.ErrOriginMismatch, which exits 3.
+func (e issuerMismatchError) Is(target error) bool { return target == oauth.ErrOriginMismatch }
+
 // buildAuthedSubtree returns a fresh slice of authed subcommands. Each call
 // produces new *cobra.Command instances; do NOT share these pointers across
 // parents because cobra mutates the parent reference on AddCommand.

@@ -26,6 +26,10 @@ const (
 // --force rather than a sentinel.
 var ErrNotFound = errors.New("identifier not found")
 
+// ErrLockTimeout means another qf process held the credentials lock for too
+// long. It is transient: the CLI exits 7 for it.
+var ErrLockTimeout = errors.New("timed out waiting for the credentials lock")
+
 // Identifier holds the credentials saved for one project alias.
 //
 // A pasted token fills Token only. An OAuth sign-in fills Kind, AccessToken,
