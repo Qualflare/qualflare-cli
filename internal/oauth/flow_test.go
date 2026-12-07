@@ -65,26 +65,53 @@ func TestLogin_LoopbackSuccess(t *testing.T) {
 	}
 }
 
-func TestLogin_StateMismatchRefused(t *testing.T) {
+// A callback with the wrong state is someone else's (or a forger's): it gets a
+// 400 and the wait goes on, so it cannot end the real user's sign-in.
+func TestLogin_StateMismatchIgnoredThenRealCallbackSucceeds(t *testing.T) {
 	f := newFakeAS(t)
+	var status int
 	var body string
-	_, _, err := loginWithBrowser(t, f, 10*time.Second, func(authURL string) {
+	cred, _, err := loginWithBrowser(t, f, 10*time.Second, func(authURL string) {
 		q := f.authorize(authURL, "code-1")
-		_, body = browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
-			"code": "code-1", "state": "not-the-state", "iss": f.srv.URL,
+		status, body = browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
+			"code": "forged-code", "state": "not-the-state", "iss": f.srv.URL,
+		}))
+		browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
+			"code": "code-1", "state": q.Get("state"), "iss": f.srv.URL,
 		}))
 	})
-	if err == nil || !strings.Contains(err.Error(), "state") {
-		t.Fatalf("Login = %v, want a state mismatch error", err)
+	if err != nil {
+		t.Fatalf("Login: %v; want success after a wrong-state callback", err)
 	}
-	if errors.Is(err, ErrTimeout) {
-		t.Fatalf("Login = %v, want an immediate refusal, not a timeout", err)
+	if cred.AccessToken != "at-secret" {
+		t.Fatalf("AccessToken = %q, want the issued token", cred.AccessToken)
+	}
+	if status != 400 {
+		t.Errorf("wrong-state callback status = %d, want 400", status)
 	}
 	if body == "" || strings.Contains(body, "You can close this tab") {
-		t.Errorf("tab body = %q, want a short failure text", body)
+		t.Errorf("wrong-state tab body = %q, want a short failure text", body)
+	}
+	if n := f.exchanges.Load(); n != 1 {
+		t.Errorf("exchanges = %d, want 1 (only the real callback is exchanged)", n)
+	}
+}
+
+func TestLogin_StateMismatchOnlyTimesOut(t *testing.T) {
+	f := newFakeAS(t)
+	_, _, err := loginWithBrowser(t, f, 300*time.Millisecond, func(authURL string) {
+		q := f.authorize(authURL, "code-1")
+		for range 3 {
+			browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
+				"code": "forged-code", "state": "not-the-state", "iss": f.srv.URL,
+			}))
+		}
+	})
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("Login = %v, want ErrTimeout (wrong-state callbacks never end the wait)", err)
 	}
 	if n := f.exchanges.Load(); n != 0 {
-		t.Errorf("exchanges = %d, want 0 (no exchange on a state mismatch)", n)
+		t.Errorf("exchanges = %d, want 0", n)
 	}
 }
 
