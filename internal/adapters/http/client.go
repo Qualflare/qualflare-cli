@@ -233,8 +233,9 @@ func (c *Client) Close() {
 	_ = c.resty.Close()
 }
 
-// SendReport sends a report to the API
-func (c *Client) SendReport(ctx context.Context, report *domain.Launch) error {
+// SendReport sends a report to the API and returns the launch's `seq` from the
+// success body, or 0 when the body has none.
+func (c *Client) SendReport(ctx context.Context, report *domain.Launch) (int64, error) {
 	reqURL := c.endpoint + apiBasePath + "/collect"
 	if c.config.IsVerbose() {
 		fmt.Fprintf(os.Stderr, "POST %s\n", reqURL) // diagnostics on stderr (BUG-04)
@@ -252,7 +253,7 @@ func (c *Client) SendReport(ctx context.Context, report *domain.Launch) error {
 		return req
 	})
 	if err != nil {
-		return requestError("send", "failed to send request", err)
+		return 0, requestError("send", "failed to send request", err)
 	}
 
 	if resp.IsStatusSuccess() {
@@ -264,10 +265,23 @@ func (c *Client) SendReport(ctx context.Context, report *domain.Launch) error {
 		for _, reason := range parseCollectWarnings(resp.Bytes()) {
 			fmt.Fprintf(c.warn, "warning: %s\n", reason)
 		}
-		return nil
+		return parseLaunchSeq(resp.Bytes()), nil
 	}
 
-	return c.buildAPIError("send", resp)
+	return 0, c.buildAPIError("send", resp)
+}
+
+// parseLaunchSeq returns the `seq` of a /collect success body, or 0 for a body
+// without a readable one. Read apart from the warnings so a malformed seq does
+// not hide them, and like them it never errors: the upload already succeeded.
+func parseLaunchSeq(body []byte) int64 {
+	var parsed struct {
+		Seq int64 `json:"seq"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Seq < 0 {
+		return 0
+	}
+	return parsed.Seq
 }
 
 // parseCollectWarnings returns the reasons from the `warnings` list of a /collect

@@ -51,7 +51,7 @@ func TestClient_DebugOutputOmitsTheToken(t *testing.T) {
 	log := &captureLogger{}
 	c.resty.SetLogger(log)
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want nil", err)
 	}
 	if gotAuth != "Bearer "+token {

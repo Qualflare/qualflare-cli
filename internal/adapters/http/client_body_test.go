@@ -36,7 +36,7 @@ func TestSendReport_BodyIsUncompressedJSONEncoding(t *testing.T) {
 		got, _ = io.ReadAll(r.Body)
 		w.WriteHeader(http.StatusOK)
 	})
-	if err := c.SendReport(context.Background(), launch); err != nil {
+	if _, err := c.SendReport(context.Background(), launch); err != nil {
 		t.Fatalf("SendReport() = %v", err)
 	}
 

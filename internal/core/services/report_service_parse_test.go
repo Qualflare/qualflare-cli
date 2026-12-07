@@ -108,14 +108,18 @@ func (c *cappedConfig) GetMaxFileSize() int64 { return c.limit }
 
 type stubSender struct {
 	sent int
+	seq  int64 // the launch seq a successful send returns
 	err  error
 	last *domain.Launch
 }
 
-func (s *stubSender) SendReport(_ context.Context, report *domain.Launch) error {
+func (s *stubSender) SendReport(_ context.Context, report *domain.Launch) (int64, error) {
 	s.sent++
 	s.last = report
-	return s.err
+	if s.err != nil {
+		return 0, s.err
+	}
+	return s.seq, nil
 }
 
 func (s *stubSender) UploadAttachment(_ context.Context, data []byte, _, _ string) (string, int64, error) {
@@ -690,7 +694,7 @@ func TestProcessTestResults(t *testing.T) {
 
 	t.Run("sends the parsed report", func(t *testing.T) {
 		s, sender := newSvc(config.DefaultConfig())
-		if err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
+		if _, err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
 			t.Fatalf("ProcessTestResults() = %v", err)
 		}
 		if sender.sent != 1 || sender.last == nil {
@@ -703,7 +707,7 @@ func TestProcessTestResults(t *testing.T) {
 		cfg := config.DefaultConfig()
 		cfg.DryRun = true
 		s, sender := newSvc(cfg)
-		if err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
+		if _, err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
 			t.Fatalf("ProcessTestResults() = %v", err)
 		}
 		if sender.sent != 0 {
@@ -713,7 +717,7 @@ func TestProcessTestResults(t *testing.T) {
 
 	t.Run("parse failure short-circuits the send", func(t *testing.T) {
 		s, sender := newSvc(config.DefaultConfig())
-		if err := s.ProcessTestResults(context.Background(), nil, domain.FrameworkJUnit); err == nil {
+		if _, err := s.ProcessTestResults(context.Background(), nil, domain.FrameworkJUnit); err == nil {
 			t.Fatal("ProcessTestResults() = nil, want an error")
 		}
 		if sender.sent != 0 {
@@ -724,7 +728,7 @@ func TestProcessTestResults(t *testing.T) {
 	t.Run("propagates a send failure", func(t *testing.T) {
 		s, sender := newSvc(config.DefaultConfig())
 		sender.err = errors.New("upload failed")
-		if err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err == nil {
+		if _, err := s.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err == nil {
 			t.Fatal("ProcessTestResults() = nil, want the send error")
 		}
 	})

@@ -79,7 +79,7 @@ func TestBodyLimit_DropsLargestNonImagesFirst(t *testing.T) {
 
 	svc, sender, warn := bodyLimitService(suite)
 	f := writeFile(t, t.TempDir(), "r.xml", "<x/>")
-	if err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
+	if _, err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
 		t.Fatalf("ProcessTestResults() = %v", err)
 	}
 	if sender.sent != 1 || sender.last == nil {
@@ -164,7 +164,7 @@ func TestBodyLimit_ResultsAloneTooLarge(t *testing.T) {
 
 	svc, sender, _ := bodyLimitService(suite)
 	f := writeFile(t, t.TempDir(), "r.xml", "<x/>")
-	err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit)
+	_, err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit)
 	if err == nil {
 		t.Fatal("ProcessTestResults() = nil, want an error before sending")
 	}
@@ -191,7 +191,7 @@ func TestBodyLimit_NotAppliedUnderDryRun(t *testing.T) {
 	svc.config = cfg
 	f := writeFile(t, t.TempDir(), "r.xml", "<x/>")
 
-	if err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
+	if _, err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
 		t.Fatalf("ProcessTestResults() = %v", err)
 	}
 	if sender.sent != 0 {

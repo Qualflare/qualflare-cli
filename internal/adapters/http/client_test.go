@@ -109,7 +109,7 @@ func TestSendReport_Success(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want nil", err)
 	}
 	if gotPath != apiBasePath+"/collect" {
@@ -126,13 +126,42 @@ func TestSendReport_Success(t *testing.T) {
 	}
 }
 
+// TestSendReport_ReturnsLaunchSeq: the launch number comes from the 201 body's
+// `seq`. A body without one is still a success, with seq 0.
+func TestSendReport_ReturnsLaunchSeq(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want int64
+	}{
+		{"seq in the body", `{"seq":42}`, 42},
+		{"no seq in the body", `{"warnings":[]}`, 0},
+		{"empty body", ``, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			got, err := c.SendReport(context.Background(), &domain.Launch{})
+			if err != nil {
+				t.Fatalf("SendReport() error = %v, want nil", err)
+			}
+			if got != tc.want {
+				t.Errorf("SendReport() seq = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSendReport_APIError(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"code":"auth.invalid_token","message":"token expired","request_id":"req-7"}`))
 	})
 
-	err := c.SendReport(context.Background(), &domain.Launch{})
+	_, err := c.SendReport(context.Background(), &domain.Launch{})
 	if err == nil {
 		t.Fatal("SendReport() = nil, want an error")
 	}
@@ -158,7 +187,7 @@ func TestSendReport_402CarriesCode(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":"billing.workspace_frozen","message":"m"}`))
 	})
 
-	err := c.SendReport(context.Background(), &domain.Launch{})
+	_, err := c.SendReport(context.Background(), &domain.Launch{})
 	var coded ports.CodedError
 	if !errors.As(err, &coded) {
 		t.Fatalf("error %v (%T) does not implement ports.CodedError", err, err)
@@ -188,7 +217,7 @@ func TestSendReport_TransportError(t *testing.T) {
 	c := NewHTTPClient(&stubConfig{endpoint: "http://127.0.0.1:1"})
 	defer c.Close()
 
-	err := c.SendReport(context.Background(), &domain.Launch{})
+	_, err := c.SendReport(context.Background(), &domain.Launch{})
 	if err == nil {
 		t.Fatal("SendReport() = nil, want a transport error")
 	}
@@ -217,7 +246,7 @@ func TestSendReport_DoesNotFollowRedirects(t *testing.T) {
 		http.Redirect(w, r, elsewhere.URL+"/steal", http.StatusTemporaryRedirect)
 	})
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err == nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err == nil {
 		t.Error("SendReport() = nil; a redirect must not be followed silently")
 	}
 	if elsewhereHit {
@@ -243,7 +272,7 @@ func TestSendReport_RetriesTransientStatus(t *testing.T) {
 	c := NewHTTPClient(&stubConfig{endpoint: srv.URL, retryMax: 2})
 	defer c.Close()
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want the retry to succeed", err)
 	}
 	if attempts < 2 {

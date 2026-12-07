@@ -92,6 +92,10 @@ qf myapp collect report.json --format playwright
 # Parse and preview locally without sending (no auth required)
 qf myapp collect results.xml --dry-run --output json
 
+# Upload, then print one JSON line on stdout:
+# {"launch":12,"total":48,"passed":46,"failed":2,"skipped":0,"errors":0}
+qf myapp collect results.xml --output json
+
 # Upload videos and Playwright traces too (opt-in — see below)
 qf myapp collect ./qualflare-results --upload-artifacts=video,trace
 
@@ -111,7 +115,7 @@ and different runs do not, so a file left over from an earlier run is recognised
 $ qf myproj collect ./qualflare-results
 ignored 1 file(s) from 1 earlier run(s) (--allow-mixed-runs to include them)
 Processing 2 test result file(s)...
-OK Test results collected successfully
+OK Test results collected successfully (launch #12; 48 tests: 46 passed, 2 failed, 0 skipped, 0 errors)
 ```
 
 The run that just finished is uploaded; older files stay on disk untouched. There is nothing to
@@ -159,7 +163,7 @@ ones that still fit, sends the results, and says once what was left out. The tex
 is the server's own message:
 
 ```
-storage is full: 3 file(s) were not uploaded. Storage is full (1.2 GB of 1.0 GB). Results are still saved, but new files are not. Delete old runs, wait for run files older than 30 days to expire, or upgrade the plan.
+warning: storage is full: 3 file(s) were not uploaded. Storage is full (1.2 GB of 1.0 GB). Results are still saved, but new files are not. Delete old runs, wait for run files older than 30 days to expire, or upgrade the plan.
 ```
 
 A refused video or trace stays as a name-only row, like a failed upload. A refused screenshot is

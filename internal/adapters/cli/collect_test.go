@@ -187,7 +187,7 @@ func TestValidateOutputOption(t *testing.T) {
 		{"unset is fine", collectOptions{}, ""},
 		{"json with dry run", collectOptions{output: "json", dryRun: true}, ""},
 		{"unsupported format", collectOptions{output: "yaml", dryRun: true}, "only 'json' is supported"},
-		{"json without dry run", collectOptions{output: "json"}, "only applies to --dry-run"},
+		{"json without dry run prints the upload summary", collectOptions{output: "json"}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -216,10 +216,10 @@ type stubReportService struct {
 	launch     *domain.Launch
 }
 
-func (s *stubReportService) ProcessTestResults(_ context.Context, files []string, fw domain.Framework) error {
+func (s *stubReportService) ProcessTestResults(_ context.Context, files []string, fw domain.Framework) (ports.UploadSummary, error) {
 	s.processed++
 	s.lastFiles, s.lastFW = files, fw
-	return s.processErr
+	return ports.UploadSummary{}, s.processErr
 }
 
 func (s *stubReportService) ParseTestResults(_ context.Context, files []string, fw domain.Framework) (*domain.Launch, error) {
