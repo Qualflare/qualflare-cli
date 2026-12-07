@@ -15,6 +15,7 @@ import (
 	"qualflare-cli/internal/config"
 	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/core/ports"
+	"qualflare-cli/internal/exitcode"
 	"qualflare-cli/internal/oauth"
 	"qualflare-cli/internal/version"
 	"sort"
@@ -287,6 +288,17 @@ func (c *CLI) buildAuthedSubtree() []*cobra.Command {
 	}
 }
 
+// exitCodeHelp is the exit-code list in `collect --help`, one line per code,
+// built from exitcode.Table() so the help cannot drift from what qf returns.
+func exitCodeHelp() string {
+	var b strings.Builder
+	b.WriteString("Exit codes:\n")
+	for _, e := range exitcode.Table() {
+		fmt.Fprintf(&b, "  %d  %s\n", e.Code, e.Meaning)
+	}
+	return b.String()
+}
+
 // createCollectCommand creates the collect subcommand
 func (c *CLI) createCollectCommand() *cobra.Command {
 	var (
@@ -316,8 +328,7 @@ func (c *CLI) createCollectCommand() *cobra.Command {
 Files can be specified as arguments, using glob patterns, or as a directory.
 The format is auto-detected if not specified.
 
-Exit codes: 0 success, 1 other failure, 3 token rejected (401), 4 plan limit or
-access denied (402/403), 5 not found (404), 7 temporary, safe to retry (429/5xx).
+` + exitCodeHelp() + `
 With --warn-on-plan-limit, an upload refused because of a plan limit warns and
 exits 0 instead of 4. Files that hold no tests fail with exit 1 and nothing is
 uploaded, a --dry-run included, unless --allow-empty is given.`,

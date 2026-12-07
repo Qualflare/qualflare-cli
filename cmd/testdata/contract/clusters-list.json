@@ -1,0 +1,38 @@
+{
+  "items": [
+    {
+      "id": 301,
+      "label": "Checkout times out waiting for the payment frame",
+      "summary": "TimeoutError: waiting for locator('iframe[name=pay]') failed after 30000ms",
+      "failureCount": 9,
+      "severity": "high",
+      "status": "analysed",
+      "firstSeenAt": "2026-12-01T08:40:12Z",
+      "lastSeenAt": "2026-12-06T09:14:20Z",
+      "rootCause": "The payment frame loads after a third-party script that is slow on staging.",
+      "fixSuggestion": "Wait for the frame's load event instead of a fixed locator timeout.",
+      "createdAt": "2026-12-01T08:41:00Z",
+      "updatedAt": "2026-12-06T09:15:02Z"
+    },
+    {
+      "id": 298,
+      "label": "Expected 200 from /api/orders, got 500",
+      "summary": "AssertionError: expected status 200, got 500",
+      "failureCount": 2,
+      "severity": "medium",
+      "status": "pending",
+      "firstSeenAt": "2026-12-05T17:01:55Z",
+      "lastSeenAt": "2026-12-05T17:01:58Z",
+      "rootCause": null,
+      "fixSuggestion": null,
+      "createdAt": "2026-12-05T17:02:40Z",
+      "updatedAt": "2026-12-05T17:02:40Z"
+    }
+  ],
+  "paging": {
+    "page": 1,
+    "pages": 3,
+    "perPage": 20,
+    "totalItems": 57
+  }
+}
