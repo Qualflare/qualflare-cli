@@ -95,6 +95,16 @@ func TestExitCodeForError_Transient(t *testing.T) {
 			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("refresh the sign-in: %w", retrieve(503, ""))), exitTransient},
 		{"refresh: auth server 429",
 			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("refresh the sign-in: %w", retrieve(429, ""))), exitTransient},
+		// Every refresh discovers first: an auth server down at discovery is
+		// as temporary as at the token endpoint. So is qf login's discovery.
+		{"refresh: discovery 503",
+			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("fetch sign-in metadata: %w: status 503 from https://x", oauth.ErrAuthServerUnavailable)), exitTransient},
+		{"login: discovery 429",
+			fmt.Errorf("sign in: %w (qf login myapp --with-token pastes a token instead)", fmt.Errorf("fetch sign-in metadata: %w: status 429 from https://x", oauth.ErrAuthServerUnavailable)), exitTransient},
+		{"refresh: discovery answer not JSON",
+			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("parse sign-in metadata: %w: %w", oauth.ErrAuthServerUnavailable, io.ErrUnexpectedEOF)), exitTransient},
+		{"refresh: discovery 403",
+			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", errors.New("fetch sign-in metadata: unexpected status 403 from https://x")), exitGeneric},
 		{"refresh: sign-in ended", fmt.Errorf("refresh the sign-in for %q: %w", "myapp", auth.ErrSignInAgain), exitAuth},
 		{"refresh: 400 with another code",
 			fmt.Errorf("refresh the sign-in for %q: %w", "myapp", fmt.Errorf("refresh the sign-in: %w", retrieve(400, "invalid_request"))), exitGeneric},

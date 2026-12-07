@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -213,6 +214,58 @@ func TestDiscover_ServerError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "500") {
 		t.Errorf("error %q should name the status", err)
+	}
+}
+
+// An authorization server that cannot answer now (429, a 5xx, or a 200 that is
+// empty, not JSON or cut off) is ErrAuthServerUnavailable, which the CLI exits
+// 7 for: every refresh discovers first, so an outage must not read as a
+// permanent failure. Any other status, or JSON of the wrong shape, is not.
+func TestDiscover_TemporaryFailures(t *testing.T) {
+	answer := func(status int, contentType, body string, declared int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", contentType)
+			if declared > 0 {
+				w.Header().Set("Content-Length", strconv.Itoa(declared))
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	cases := []struct {
+		name      string
+		handler   http.HandlerFunc
+		temporary bool
+		want      string
+	}{
+		{"429", answer(http.StatusTooManyRequests, "application/json", `{"message":"slow down"}`, 0), true, "429"},
+		{"500", answer(http.StatusInternalServerError, "text/plain", "boom", 0), true, "500"},
+		{"502", answer(http.StatusBadGateway, "text/html", "<html>bad gateway</html>", 0), true, "502"},
+		{"503", answer(http.StatusServiceUnavailable, "application/json", `{"message":"down"}`, 0), true, "503"},
+		{"captive portal page", answer(http.StatusOK, "text/html", "<html>captive portal</html>", 0), true, "invalid character"},
+		{"empty 200", answer(http.StatusOK, "application/json", "", 0), true, "EOF"},
+		{"cut-off 200", answer(http.StatusOK, "application/json", `{"issuer":"https://api.example.test",`, 200), true, "unexpected EOF"},
+
+		{"400", answer(http.StatusBadRequest, "application/json", `{"message":"bad"}`, 0), false, "400"},
+		{"401", answer(http.StatusUnauthorized, "application/json", `{"message":"no"}`, 0), false, "401"},
+		{"403", answer(http.StatusForbidden, "text/html", "<html>blocked</html>", 0), false, "403"},
+		{"JSON of the wrong shape", answer(http.StatusOK, "application/json", `["not","metadata"]`, 0), false, "cannot unmarshal"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(tc.handler)
+			t.Cleanup(srv.Close)
+			_, err := Discover(t.Context(), srv.URL)
+			if err == nil || errors.Is(err, ErrNoAuthServer) {
+				t.Fatalf("Discover = %v, want a failure that is not ErrNoAuthServer", err)
+			}
+			if got := errors.Is(err, ErrAuthServerUnavailable); got != tc.temporary {
+				t.Errorf("errors.Is(ErrAuthServerUnavailable) = %v, want %v; err = %v", got, tc.temporary, err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error %q should contain %q", err, tc.want)
+			}
+		})
 	}
 }
 

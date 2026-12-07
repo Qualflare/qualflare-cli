@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -512,6 +513,67 @@ func TestFreshToken_RefreshNetworkErrorExits7(t *testing.T) {
 			}
 			if got := errors.Is(err, auth.ErrSignInAgain); got != tc.ended {
 				t.Errorf("errors.Is(ErrSignInAgain) = %v, want %v; err = %v", got, tc.ended, err)
+			}
+		})
+	}
+}
+
+// Every refresh discovers the issuer's metadata first. An auth server that
+// answers that request with 429 or a 5xx fails the refresh with
+// oauth.ErrAuthServerUnavailable, which exitCodeForError maps to 7 (its rows
+// are in cmd/main_test.go), both for an expired token before a command and for
+// the forced refresh after a 401. Nothing reaches the token endpoint.
+func TestFreshToken_DiscoveryUnavailableIsTransient(t *testing.T) {
+	origDiscover, origRefresh := discoverOAuth, refreshOAuth
+	t.Cleanup(func() { discoverOAuth, refreshOAuth = origDiscover, origRefresh })
+	discoverOAuth = oauth.Discover // the real discovery, against the stub below
+	refreshOAuth = func(context.Context, oauth.Metadata, string) (oauth.Credential, error) {
+		t.Error("the token endpoint was called although discovery failed")
+		return oauth.Credential{}, errors.New("unexpected refresh")
+	}
+
+	cases := []struct {
+		name    string
+		status  int
+		force   bool
+		expires time.Duration
+	}{
+		{"503, expired token", http.StatusServiceUnavailable, false, -time.Minute},
+		{"429, expired token", http.StatusTooManyRequests, false, -time.Minute},
+		{"503, refresh after a 401", http.StatusServiceUnavailable, true, time.Hour},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			var mu sync.Mutex
+			issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"message":"unavailable"}`))
+			}))
+			t.Cleanup(issuer.Close)
+			c, _ := newCLIForLoginTest(t)
+			saveOAuthAlias(t, c, issuer.URL, time.Now().Add(tc.expires))
+
+			_, err := c.tokenFor(t.Context(), "myapp", tc.force, "at-0")
+			if !errors.Is(err, oauth.ErrAuthServerUnavailable) {
+				t.Fatalf("tokenFor = %v, want oauth.ErrAuthServerUnavailable", err)
+			}
+			for _, want := range []string{`refresh the sign-in for "myapp"`, strconv.Itoa(tc.status)} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should contain %q", err, want)
+				}
+			}
+			if errors.Is(err, auth.ErrSignInAgain) {
+				t.Errorf("error %v is ErrSignInAgain; an outage must not end the sign-in", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(paths) != 1 || paths[0] != "/.well-known/oauth-authorization-server" {
+				t.Errorf("issuer requests = %v, want only the metadata request", paths)
 			}
 		})
 	}
