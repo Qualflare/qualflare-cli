@@ -265,6 +265,66 @@ func TestContract_ExitCodes(t *testing.T) {
 	})
 }
 
+// An expired OAuth sign-in is refreshed before the command runs, and every
+// refresh discovers the issuer's metadata first. An auth server that cannot
+// answer (429, a 5xx, a captive portal's page) exits 7 like the same answer
+// from the API, after that one request, so Tern and the skills retry later
+// instead of asking for a new sign-in.
+func TestContract_AuthServerOutageDuringRefreshExits7(t *testing.T) {
+	outages := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+	}{
+		{"503", http.StatusServiceUnavailable, "application/json", `{"code":"common.unavailable","message":"down"}`},
+		{"429", http.StatusTooManyRequests, "application/json", `{"code":"common.rate_limited","message":"slow down"}`},
+		{"captive portal", http.StatusOK, "text/html", "<html>captive portal</html>"},
+	}
+	for _, cmd := range contractCommands {
+		for _, outage := range outages {
+			t.Run(cmd.name+", "+outage.name, func(t *testing.T) {
+				var mu sync.Mutex
+				var paths []string
+				stub := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					paths = append(paths, r.URL.Path)
+					mu.Unlock()
+					w.Header().Set("Content-Type", outage.contentType)
+					w.WriteHeader(outage.status)
+					_, _ = w.Write([]byte(outage.body))
+				})
+				res := runQFWith(t, runOpts{
+					handler: stub,
+					args:    cmd.args(t),
+					seed: func(_ *testing.T, s *auth.Store) {
+						s.SetOAuth("demo", auth.Identifier{
+							AccessToken:  "at-stored",
+							RefreshToken: "rt-stored",
+							ExpiresAt:    time.Now().Add(-time.Minute), // expired: refreshed first
+							Issuer:       os.Getenv("QF_API_URL"),      // the stub, as the API's origin
+						})
+					},
+				})
+				if res.exit != exitTransient {
+					t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitTransient, res.stderr)
+				}
+				if !strings.Contains(res.stderr, `refresh the sign-in for "demo"`) {
+					t.Errorf("stderr does not name the refresh:\n%s", res.stderr)
+				}
+				if res.stdout != "" {
+					t.Errorf("stdout = %q, want nothing", res.stdout)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(paths) != 1 || paths[0] != "/.well-known/oauth-authorization-server" {
+					t.Errorf("requests = %v, want only the metadata request", paths)
+				}
+			})
+		}
+	}
+}
+
 // readFixture returns a contract fixture's bytes.
 func readFixture(t *testing.T, name string) []byte {
 	t.Helper()

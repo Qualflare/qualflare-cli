@@ -26,6 +26,13 @@ var ErrNoAuthServer = errors.New("no OAuth authorization server")
 // another API endpoint. The CLI exits 3 for it.
 var ErrOriginMismatch = errors.New("origin mismatch")
 
+// ErrAuthServerUnavailable means the authorization server could not answer the
+// metadata request now: it sent 429 or a 5xx, or a 200 that is empty, not JSON
+// (a captive portal's page) or cut off. Every refresh and sign-in discovers
+// first, so the CLI exits 7 for it (retry later), as for the same answer from
+// the API.
+var ErrAuthServerUnavailable = errors.New("sign-in server temporarily unavailable")
+
 const (
 	wellKnownPath   = "/.well-known/oauth-authorization-server"
 	discoverTimeout = 15 * time.Second
@@ -84,12 +91,18 @@ func Discover(ctx context.Context, apiEndpoint string) (Metadata, error) {
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return Metadata{}, ErrNoAuthServer
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		return Metadata{}, fmt.Errorf("fetch sign-in metadata: %w: status %d from %s",
+			ErrAuthServerUnavailable, resp.StatusCode, origin+wellKnownPath)
 	case resp.StatusCode != http.StatusOK:
 		return Metadata{}, fmt.Errorf("fetch sign-in metadata: unexpected status %d from %s", resp.StatusCode, origin+wellKnownPath)
 	}
 
 	var doc metadataDoc
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMetadataSize)).Decode(&doc); err != nil {
+		if notJSON(err) {
+			return Metadata{}, fmt.Errorf("parse sign-in metadata: %w: %w", ErrAuthServerUnavailable, err)
+		}
 		return Metadata{}, fmt.Errorf("parse sign-in metadata: %w", err)
 	}
 	if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" {
@@ -122,6 +135,15 @@ func Discover(ctx context.Context, apiEndpoint string) (Metadata, error) {
 		}
 	}
 	return Metadata(doc), nil
+}
+
+// notJSON reports whether a metadata decode failed because the 200 answer was
+// empty, not JSON (a captive portal's page) or cut off on the way: an answer
+// that is not the server's. JSON of the wrong shape is the server's own
+// answer, and a read error such as a cancellation keeps its own meaning.
+func notJSON(err error) bool {
+	var syntaxErr *json.SyntaxError
+	return errors.As(err, &syntaxErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // originOf returns scheme://host[:port] of an absolute http(s) URL, with the

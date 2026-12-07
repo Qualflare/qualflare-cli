@@ -45,7 +45,8 @@ const (
 //   - an APIError for a 2xx answer that is not JSON is transient (7), checked
 //     before the status switch because it carries status 200;
 //   - an APIError with a status maps by status, an unmapped one to 1;
-//   - an auth server answering 429 or 5xx (discovery, refresh) is transient (7);
+//   - an auth server answering 429 or 5xx, at discovery or at the token
+//     endpoint, or a discovery answer that is not JSON, is transient (7);
 //   - Ctrl-C is not retryable (1), checked before net.Error because a
 //     *url.Error wrapping context.Canceled is a net.Error;
 //   - a lock wait timeout, a deadline, a truncated answer or any network error
@@ -78,6 +79,9 @@ func exitCodeForError(err error) int {
 		if sc := retrieveErr.Response.StatusCode; sc == http.StatusTooManyRequests || sc >= 500 {
 			return exitTransient
 		}
+	}
+	if errors.Is(err, oauth.ErrAuthServerUnavailable) {
+		return exitTransient
 	}
 	if errors.Is(err, context.Canceled) {
 		return exitGeneric
