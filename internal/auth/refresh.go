@@ -51,6 +51,7 @@ func (e *signInAgainError) Unwrap() error        { return e.err }
 // have refreshed already, and then its token is used rather than refreshed
 // again. With force, a file token other than rejected means exactly that. The
 // new pair is saved before the lock is released. store itself is only read.
+// Waiting for the lock ends when ctx is done or after LockWait (ErrLockTimeout).
 //
 // A refused refresh token, or an expired entry without one, is ErrSignInAgain.
 //
@@ -78,7 +79,7 @@ func FreshToken(ctx context.Context, store *Store, id string, refresher Refreshe
 
 	path := store.Path()
 	var token string
-	err := WithFileLock(path, func() error {
+	err := WithFileLockContext(ctx, path, func() error {
 		fresh, err := Load(path)
 		if err != nil {
 			return err
