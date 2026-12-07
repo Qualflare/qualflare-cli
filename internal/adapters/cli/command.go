@@ -50,6 +50,9 @@ type CLI struct {
 	// envEndpointWarned guards the QF_TOKEN endpoint warning: once per CLI,
 	// which is once per process.
 	envEndpointWarned bool
+	// envOverrideWarned guards the notice that QF_TOKEN replaces a saved
+	// sign-in of the same name, also once per CLI.
+	envOverrideWarned bool
 	// errOut receives warnings; nil means os.Stderr.
 	errOut io.Writer
 }

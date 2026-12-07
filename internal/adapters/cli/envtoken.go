@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -18,9 +19,11 @@ const envRejectedHint = "QF_TOKEN was rejected; check that the secret is a curre
 // check, and no refresh-and-retry on a 401 (RetryUnauthorized). The token
 // stays in memory. It reports whether QF_TOKEN was selected.
 //
-// The non-default endpoint warning says the token "is being sent", so a
-// command that calls no API (callsNoAPI: validate, collect --dry-run) does
-// not print it, and leaves it for the next command that does.
+// Two notices go to stderr, each once per CLI and only for a command that
+// calls the API (callsNoAPI: validate, collect --dry-run send nothing, so they
+// leave both for the next command that does): that QF_TOKEN replaces a saved
+// sign-in of the same name, and that the token is being sent to a non-default
+// endpoint.
 func (c *CLI) useEnvToken(cmd *cobra.Command, id string) bool {
 	if c.config.EnvToken == "" {
 		return false
@@ -28,7 +31,14 @@ func (c *CLI) useEnvToken(cmd *cobra.Command, id string) bool {
 	c.activeID = id
 	c.envTokenActive = true
 	c.config.SetAPIKey(c.config.EnvToken)
-	if !callsNoAPI(cmd) && !c.envEndpointWarned && !c.config.UsesDefaultEndpoint() {
+	if callsNoAPI(cmd) {
+		return true
+	}
+	if !c.envOverrideWarned && c.store.Has(id) {
+		c.envOverrideWarned = true
+		c.warn(fmt.Sprintf("using QF_TOKEN from the environment instead of the saved sign-in for %q", id))
+	}
+	if !c.envEndpointWarned && !c.config.UsesDefaultEndpoint() {
 		c.envEndpointWarned = true
 		c.warn("QF_TOKEN is being sent to " + origin(c.config.GetAPIEndpoint()) +
 			" (QF_API_URL is not the default endpoint)")
