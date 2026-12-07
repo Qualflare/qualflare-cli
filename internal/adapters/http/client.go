@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/core/ports"
 	"qualflare-cli/internal/version"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +50,9 @@ type Client struct {
 	// sent instead of the configured key, by every goroutine's requests.
 	tokenMu sync.RWMutex
 	token   string
+
+	// loginHint supplies the next step a 401 error shows (WithLoginHint).
+	loginHint func() string
 }
 
 // ClientOption is a function that configures the client
@@ -63,6 +68,13 @@ type UnauthorizedRetry func(ctx context.Context, rejected string) (string, error
 // token fn returns. One retry per request: a second 401 is the answer.
 func WithUnauthorizedRetry(fn UnauthorizedRetry) ClientOption {
 	return func(c *Client) { c.onUnauthorized = fn }
+}
+
+// WithLoginHint sets what a 401 error tells the user to do, for example
+// "run 'qf login myapp' to sign in again". fn is called when the error is
+// built; an empty answer keeps the generic hint.
+func WithLoginHint(fn func() string) ClientOption {
+	return func(c *Client) { c.loginHint = fn }
 }
 
 // NewHTTPClient creates a new HTTP client
@@ -92,6 +104,15 @@ func NewHTTPClient(config ports.ConfigProvider, opts ...ClientOption) *Client {
 				return true
 			}
 			sc := resp.StatusCode()
+			// resty waits as long as a 429 or 503 Retry-After asks, however
+			// long that is. Waiting longer than the client's longest retry
+			// delay is not worth it: fail fast, and the user (exit 7) retries
+			// later (CLI-002).
+			if sc == http.StatusTooManyRequests || sc == http.StatusServiceUnavailable {
+				if delay, ok := parseRetryAfter(resp.Header().Get("Retry-After"), time.Now()); ok && delay > maxDelay {
+					return false
+				}
+			}
 			return sc == http.StatusTooManyRequests ||
 				sc == http.StatusInternalServerError ||
 				sc == http.StatusBadGateway ||
@@ -128,6 +149,31 @@ func NewHTTPClient(config ports.ConfigProvider, opts ...ClientOption) *Client {
 	}
 
 	return c
+}
+
+// parseRetryAfter reads a Retry-After value, integer seconds or an HTTP date,
+// as the delay it asks for from now. ok is false for a missing or unreadable
+// value. A number too large to hold is the longest delay there is; a date in
+// the past is no delay.
+func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		switch {
+		case secs < 0:
+			return 0, false
+		case secs > int64(math.MaxInt64/time.Second):
+			return math.MaxInt64, true
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	at, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
+	}
+	return max(at.Sub(now), 0), true
 }
 
 // currentToken is the token to send: the one a 401 retry obtained, else the
@@ -438,7 +484,11 @@ func (c *Client) buildAPIError(op string, resp *resty.Response) *APIError {
 		apiErr.RequestID = errResp.RequestID
 		apiErr.Message = resolveErrorMessage(errResp, resp.StatusCode())
 	} else {
-		apiErr.Message = fmt.Sprintf("API request failed with status %d", resp.StatusCode())
+		apiErr.Message = genericStatusMessage(resp.StatusCode())
+	}
+	apiErr.GenericMessage = apiErr.Message == genericStatusMessage(resp.StatusCode())
+	if apiErr.StatusCode == http.StatusUnauthorized && c.loginHint != nil {
+		apiErr.LoginHint = c.loginHint()
 	}
 
 	return apiErr
@@ -459,8 +509,13 @@ func resolveErrorMessage(errResp ErrorResponse, statusCode int) string {
 	case errResp.Error != "":
 		return errResp.Error
 	default:
-		return fmt.Sprintf("API request failed with status %d", statusCode)
+		return genericStatusMessage(statusCode)
 	}
+}
+
+// genericStatusMessage is the message used when the server sent none.
+func genericStatusMessage(statusCode int) string {
+	return fmt.Sprintf("API request failed with status %d", statusCode)
 }
 
 // APIError represents an API error
@@ -471,17 +526,37 @@ type APIError struct {
 	StatusCode int
 	RequestID  string
 	Err        error
+
+	// GenericMessage is true when the server sent no message, so Message is
+	// the "API request failed with status N" fallback.
+	GenericMessage bool
+	// LoginHint is the next step a 401 shows (WithLoginHint); empty means the
+	// generic one.
+	LoginHint string
 }
 
-// actionHint returns a short next-step for common auth/authz failures so the
-// error is fixable, not just descriptive (OBS-05).
+// actionHint returns a short next step for the failure so the error is
+// fixable, not just descriptive (OBS-05, CLI-003).
 func (e *APIError) actionHint() string {
-	switch e.StatusCode {
-	case http.StatusUnauthorized:
-		return " — run 'qf login <id>' to sign in again"
-	case http.StatusForbidden:
-		return " — the token lacks access to this project"
-	case http.StatusPaymentRequired:
+	switch {
+	case e.StatusCode == http.StatusUnauthorized:
+		if e.LoginHint != "" {
+			return " — " + e.LoginHint
+		}
+		return " — sign in again with 'qf login <identifier>'"
+	case e.StatusCode == http.StatusForbidden:
+		// A 403 has several causes (a token for another project, a role
+		// without the permission, a revoked membership). The server's own
+		// message says which; with none, stay neutral.
+		if e.GenericMessage {
+			return " — access denied for this token or project"
+		}
+		return ""
+	case e.StatusCode == http.StatusTooManyRequests:
+		return " — rate limited; wait a moment and retry"
+	case e.StatusCode >= 500:
+		return " — temporary server problem; retry later"
+	case e.StatusCode == http.StatusPaymentRequired:
 		// The server's message for these two refusals already says what to do
 		// (remove members, delete old runs, upgrade), so the generic hint would
 		// only dilute it. Every other 402, including one from an older server
@@ -501,6 +576,10 @@ func (e *APIError) Error() string {
 		suffix += fmt.Sprintf(" [request_id: %s]", e.RequestID)
 	}
 	if e.StatusCode > 0 {
+		// The fallback message already names the status.
+		if e.Message == genericStatusMessage(e.StatusCode) {
+			return fmt.Sprintf("%s: %s%s", e.Op, e.Message, suffix)
+		}
 		return fmt.Sprintf("%s: %s (status: %d)%s", e.Op, e.Message, e.StatusCode, suffix)
 	}
 	if e.Err != nil {
@@ -553,6 +632,7 @@ const (
 	ErrCodeEnvironmentNotFound = "environment.not_found"
 	ErrCodeMilestoneNotFound   = "milestone.not_found"
 	ErrCodeValidationFailed    = "common.validation_failed"
+	ErrCodeRateLimited         = "common.rate_limited"
 )
 
 // CodeNotJSON is the APIError code, set by the CLI rather than the server, for a
@@ -569,6 +649,8 @@ func getUserFriendlyMessage(code string) string {
 		return "Milestone not found. Please check the milestone sequence number or create it in Qualflare."
 	case ErrCodeValidationFailed:
 		return "Validation failed. Please check your request data."
+	case ErrCodeRateLimited:
+		return "Too many requests."
 	default:
 		return ""
 	}

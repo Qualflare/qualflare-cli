@@ -10,6 +10,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"qualflare-cli/internal/config"
 )
 
 // pathArg escapes a user-supplied path segment so metacharacters (?, #, /, "..")
@@ -24,7 +26,7 @@ func (c *CLI) fetchAndPrint(path string, params url.Values) error {
 	defer cancel()
 
 	if c.config.GetAPIKey() == "" {
-		return errors.New("no token loaded; run 'qf login <identifier> <token>' first")
+		return errors.New(config.NoTokenMessage)
 	}
 
 	data, err := c.apiClient.Get(ctx, path, params)

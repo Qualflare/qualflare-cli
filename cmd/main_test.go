@@ -144,3 +144,16 @@ func TestRewriteUnknownCommandError(t *testing.T) {
 		}
 	})
 }
+
+// TestRun_401HintNamesIdentifier checks the WithLoginHint wiring: a rejected
+// token tells the user to sign in again under the identifier they ran.
+func TestRun_401HintNamesIdentifier(t *testing.T) {
+	res := runQF(t, refuseCollect(http.StatusUnauthorized, `{"code":"auth.invalid_token","message":"invalid token"}`), nil,
+		collectArgs(t)...)
+	if res.exit != exitAuth {
+		t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitAuth, res.stderr)
+	}
+	if !strings.Contains(res.stderr, "run 'qf login demo' to sign in again") {
+		t.Errorf("stderr lacks the sign-in hint for demo:\n%s", res.stderr)
+	}
+}
