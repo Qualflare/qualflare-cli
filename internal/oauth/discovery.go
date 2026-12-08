@@ -20,6 +20,19 @@ import (
 // caller falls back to a pasted token.
 var ErrNoAuthServer = errors.New("no OAuth authorization server")
 
+// ErrOriginMismatch means a sign-in or its tokens belong to another server than
+// the one in use: the metadata names another issuer or puts its token or
+// revocation endpoint on another origin, or a saved sign-in is used against
+// another API endpoint. The CLI exits 3 for it.
+var ErrOriginMismatch = errors.New("origin mismatch")
+
+// ErrAuthServerUnavailable means the authorization server could not answer the
+// metadata request now: it sent 429 or a 5xx, or a 200 that is empty, not JSON
+// (a captive portal's page) or cut off. Every refresh and sign-in discovers
+// first, so the CLI exits 7 for it (retry later), as for the same answer from
+// the API.
+var ErrAuthServerUnavailable = errors.New("sign-in server temporarily unavailable")
+
 const (
 	wellKnownPath   = "/.well-known/oauth-authorization-server"
 	discoverTimeout = 15 * time.Second
@@ -53,8 +66,9 @@ func noRedirectClient(timeout time.Duration) *http.Client {
 }
 
 // Discover fetches the authorization server metadata for apiEndpoint. The
-// issuer must be apiEndpoint's origin, so tokens are never requested from a
-// host other than the API the user configured.
+// issuer must be apiEndpoint's origin, and the token and revocation endpoints
+// must be on it, so tokens are never requested from or sent to a host other
+// than the API the user configured.
 func Discover(ctx context.Context, apiEndpoint string) (Metadata, error) {
 	origin, err := originOf(apiEndpoint)
 	if err != nil {
@@ -77,34 +91,59 @@ func Discover(ctx context.Context, apiEndpoint string) (Metadata, error) {
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return Metadata{}, ErrNoAuthServer
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		return Metadata{}, fmt.Errorf("fetch sign-in metadata: %w: status %d from %s",
+			ErrAuthServerUnavailable, resp.StatusCode, origin+wellKnownPath)
 	case resp.StatusCode != http.StatusOK:
 		return Metadata{}, fmt.Errorf("fetch sign-in metadata: unexpected status %d from %s", resp.StatusCode, origin+wellKnownPath)
 	}
 
 	var doc metadataDoc
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMetadataSize)).Decode(&doc); err != nil {
+		if notJSON(err) {
+			return Metadata{}, fmt.Errorf("parse sign-in metadata: %w: %w", ErrAuthServerUnavailable, err)
+		}
 		return Metadata{}, fmt.Errorf("parse sign-in metadata: %w", err)
 	}
 	if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" {
 		return Metadata{}, ErrNoAuthServer
 	}
 	if doc.Issuer != origin {
-		return Metadata{}, fmt.Errorf("sign-in metadata names issuer %q, want %q", doc.Issuer, origin)
+		return Metadata{}, fmt.Errorf("%w: sign-in metadata names issuer %q, want %q", ErrOriginMismatch, doc.Issuer, origin)
 	}
-	for name, raw := range map[string]string{
-		"authorization_endpoint": doc.AuthorizationEndpoint,
-		"token_endpoint":         doc.TokenEndpoint,
-	} {
-		if err := checkEndpoint(raw); err != nil {
-			return Metadata{}, fmt.Errorf("sign-in metadata %s %q: %w", name, raw, err)
+	// The authorization endpoint is the web app's page, on its own origin, and
+	// receives nothing secret. The token and revocation endpoints receive the
+	// code, the PKCE verifier and the refresh token, so they must be on the
+	// issuer's origin.
+	endpoints := []struct {
+		name, raw    string
+		issuerOrigin bool
+	}{
+		{"authorization_endpoint", doc.AuthorizationEndpoint, false},
+		{"token_endpoint", doc.TokenEndpoint, true},
+		{"revocation_endpoint", doc.RevocationEndpoint, true},
+	}
+	for _, e := range endpoints {
+		if e.raw == "" {
+			continue // only revocation_endpoint is optional; the others are checked above
 		}
-	}
-	if doc.RevocationEndpoint != "" {
-		if err := checkEndpoint(doc.RevocationEndpoint); err != nil {
-			return Metadata{}, fmt.Errorf("sign-in metadata revocation_endpoint %q: %w", doc.RevocationEndpoint, err)
+		if err := checkEndpoint(e.raw); err != nil {
+			return Metadata{}, fmt.Errorf("sign-in metadata %s %q: %w", e.name, e.raw, err)
+		}
+		if e.issuerOrigin && !SameOrigin(doc.Issuer, e.raw) {
+			return Metadata{}, fmt.Errorf("%w: sign-in metadata %s %q is not on the issuer's origin", ErrOriginMismatch, e.name, e.raw)
 		}
 	}
 	return Metadata(doc), nil
+}
+
+// notJSON reports whether a metadata decode failed because the 200 answer was
+// empty, not JSON (a captive portal's page) or cut off on the way: an answer
+// that is not the server's. JSON of the wrong shape is the server's own
+// answer, and a read error such as a cancellation keeps its own meaning.
+func notJSON(err error) bool {
+	var syntaxErr *json.SyntaxError
+	return errors.As(err, &syntaxErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // originOf returns scheme://host[:port] of an absolute http(s) URL, with the

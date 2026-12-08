@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,11 +12,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// WithFileLock runs fn while holding an exclusive lock on path+".lock", so
-// concurrent qf processes serialise their read-modify-write of the store. The
-// lock is released when fn returns. The parent directory is created (0700) if
-// missing, as on a fresh install.
-func WithFileLock(path string, fn func() error) error {
+// WithFileLockContext runs fn while holding an exclusive lock on path+".lock",
+// so concurrent qf processes serialise their read-modify-write of the store.
+// The lock is released when fn returns. The parent directory is created (0700)
+// if missing, as on a fresh install. While another process holds the lock it
+// waits until ctx is done or LockWait has passed (ErrLockTimeout); fn does not
+// run then.
+func WithFileLockContext(ctx context.Context, path string, fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil { //nolint:gosec // path derives from the config location
 		return fmt.Errorf("create config dir: %w", err)
 	}
@@ -24,15 +27,21 @@ func WithFileLock(path string, fn func() error) error {
 		return fmt.Errorf("open lock file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX) //nolint:gosec // fd fits in int
-		if !errors.Is(err, unix.EINTR) {
-			break
+	fd := int(f.Fd()) //nolint:gosec // fd fits in int
+	err = pollLock(ctx, func() (bool, error) {
+		err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, unix.EWOULDBLOCK), errors.Is(err, unix.EINTR):
+			return false, nil
+		default:
+			return false, err
 		}
-	}
+	})
 	if err != nil {
 		return fmt.Errorf("lock %s.lock: %w", path, err)
 	}
-	defer func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN) }() //nolint:gosec // fd fits in int
+	defer func() { _ = unix.Flock(fd, unix.LOCK_UN) }()
 	return fn()
 }

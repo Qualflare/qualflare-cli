@@ -4,6 +4,8 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"qualflare-cli/internal/core/domain"
@@ -53,8 +55,9 @@ type ParserFactory interface {
 
 // ReportSender defines the interface for sending reports to the API
 type ReportSender interface {
-	// SendReport sends a report to the API
-	SendReport(ctx context.Context, report *domain.Launch) error
+	// SendReport sends a report to the API and returns the launch's sequence
+	// number from the server's answer, or 0 when the answer carries none.
+	SendReport(ctx context.Context, report *domain.Launch) (launchSeq int64, err error)
 	// UploadVideo uploads a local video file via the presigned-URL flow
 	// (POST /api/v1/attachments/upload-url, then PUT the bytes) and returns
 	// the resulting storageKey and the file's byte size.
@@ -132,6 +135,10 @@ type ConfigProvider interface {
 	// GetArtifactsDir returns the --artifacts-dir value, or "" when it was
 	// not passed, meaning nothing is scanned.
 	GetArtifactsDir() string
+	// AllowEmpty reports whether a report set with no tests may be uploaded
+	// (--allow-empty or QF_ALLOW_EMPTY=true). Without it such a run fails with
+	// ErrNoTests and nothing is sent.
+	AllowEmpty() bool
 
 	// Validation
 	Validate() error
@@ -139,12 +146,58 @@ type ConfigProvider interface {
 
 // ReportService defines the core business logic interface
 type ReportService interface {
-	// ProcessTestResults parses files and sends results to the API
-	ProcessTestResults(ctx context.Context, files []string, framework domain.Framework) error
+	// ProcessTestResults parses files and sends results to the API. The summary
+	// holds the parsed counts whenever parsing succeeded, even if the send then
+	// failed; Launch is 0 for a dry run, a failed send, or an answer without seq.
+	ProcessTestResults(ctx context.Context, files []string, framework domain.Framework) (UploadSummary, error)
 	// ParseTestResults parses files and returns the parsed report without sending
 	ParseTestResults(ctx context.Context, files []string, framework domain.Framework) (*domain.Launch, error)
 	// ValidateFiles validates that files can be parsed
 	ValidateFiles(ctx context.Context, files []string, framework domain.Framework) ([]ValidationResult, error)
+}
+
+// ErrNoTests means the report files parsed but hold no tests. collect refuses
+// to upload such a set, dry run included, unless AllowEmpty: a stale empty file
+// would otherwise become an empty launch. Reach it with errors.Is.
+var ErrNoTests = errors.New("no tests found")
+
+// NoTestsError is ErrNoTests worded for a collect over the given number of files.
+func NoTestsError(files int) error {
+	return fmt.Errorf("%w in %d file(s) (0 tests); nothing was uploaded. "+
+		"Pass --allow-empty if an empty report is expected", ErrNoTests, files)
+}
+
+// ErrParse means a report file could not be read or parsed: a bad file, which
+// trying again cannot fix, whatever the cause wraps. A cut-off JSON report, for
+// one, fails with the io.ErrUnexpectedEOF a dropped connection gives. Reach it
+// with errors.Is.
+var ErrParse = errors.New("report file could not be parsed")
+
+// ParseError is ErrParse for one file: Err is why Path could not be read or
+// parsed.
+type ParseError struct {
+	Path string
+	Err  error
+}
+
+func (e *ParseError) Error() string { return "failed to parse file " + e.Path + ": " + e.Err.Error() }
+
+// Unwrap returns why the file could not be read or parsed.
+func (e *ParseError) Unwrap() error { return e.Err }
+
+// Is makes every ParseError an ErrParse.
+func (e *ParseError) Is(target error) bool { return target == ErrParse }
+
+// UploadSummary is what one collect run sent: the launch's sequence number
+// (0 when there is none) and the test counts summed over every suite. The JSON
+// names are the `collect --output json` line.
+type UploadSummary struct {
+	Launch  int64 `json:"launch"`
+	Total   int   `json:"total"`
+	Passed  int   `json:"passed"`
+	Failed  int   `json:"failed"`
+	Skipped int   `json:"skipped"`
+	Errors  int   `json:"errors"`
 }
 
 // ValidationResult represents the result of validating a file

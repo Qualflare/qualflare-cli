@@ -15,6 +15,7 @@ import (
 	"qualflare-cli/internal/config"
 	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/core/ports"
+	"qualflare-cli/internal/exitcode"
 	"qualflare-cli/internal/oauth"
 	"qualflare-cli/internal/version"
 	"sort"
@@ -43,6 +44,15 @@ type CLI struct {
 	// activeID is the alias the running command was invoked under, set before
 	// any request is made; "" for a flat command.
 	activeID string
+	// envTokenActive is set when the running command sends QF_TOKEN rather
+	// than a saved entry's token (useEnvToken).
+	envTokenActive bool
+	// envEndpointWarned guards the QF_TOKEN endpoint warning: once per CLI,
+	// which is once per process.
+	envEndpointWarned bool
+	// envOverrideWarned guards the notice that QF_TOKEN replaces a saved
+	// sign-in of the same name, also once per CLI.
+	envOverrideWarned bool
 	// errOut receives warnings; nil means os.Stderr.
 	errOut io.Writer
 }
@@ -58,8 +68,16 @@ func NewCLI(reportService ports.ReportService, cfg *config.Config, parserFactory
 	}
 }
 
-// CreateRootCommand creates the root command
+// CreateRootCommand creates the root command for this process's arguments.
 func (c *CLI) CreateRootCommand() *cobra.Command {
+	return c.CreateRootCommandFor(os.Args[1:])
+}
+
+// CreateRootCommandFor creates the root command for args, the argv after "qf".
+// With QF_TOKEN set, args may name an identifier that is not saved; it then
+// gets an identifier subtree of its own (envIdentifier). That lookup depends on
+// every root flag being boolean: a value-taking root flag would need it changed.
+func (c *CLI) CreateRootCommandFor(args []string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "qf",
 		Short: "Qualflare CLI - Collect test results for Qualflare",
@@ -133,16 +151,23 @@ Supported frameworks:
 		token, _ := c.store.Get(id)
 		cmd.AddCommand(c.createIdentifierCommand(id, token))
 	}
+	// One more for an identifier that only QF_TOKEN authorises.
+	if id := c.envIdentifier(cmd, args); id != "" {
+		cmd.AddCommand(c.createIdentifierCommand(id, ""))
+	}
 
 	return cmd
 }
 
-// createIdentifierCommand builds a parent subcommand for one saved identifier
-// and attaches a fresh authed subtree under it. PersistentPreRunE injects the
+// createIdentifierCommand builds a parent subcommand for one identifier and
+// attaches a fresh authed subtree under it. PersistentPreRunE injects the
 // token into config so the http client middleware picks it up at request time.
-// For an OAuth sign-in the access token is read from the store and refreshed
-// first if it is about to expire; validate, which never calls the API, skips
-// the refresh.
+// QF_TOKEN, when set, is that token, whatever the store holds (useEnvToken).
+// Otherwise a command that calls no API (callsNoAPI: validate, collect
+// --dry-run) takes the stored token unchecked, with no refresh; a pasted token
+// must have been saved for the API endpoint in use (checkPastedEndpoint); and
+// an OAuth sign-in must belong to that endpoint's origin, its access token
+// refreshed first if it is about to expire.
 func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 	parent := &cobra.Command{
 		Use:           identifier,
@@ -150,12 +175,18 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if c.useEnvToken(cmd, identifier) {
+				return nil
+			}
 			c.activeID = identifier
-			if entry, ok := c.store.Entry(identifier); ok && entry.Kind == auth.KindOAuth {
-				if cmd.Name() == "validate" {
-					c.config.SetAPIKey(entry.AccessToken)
-					return nil
+			entry, _ := c.store.Entry(identifier)
+			isOAuth := entry.Kind == auth.KindOAuth
+			switch {
+			case callsNoAPI(cmd):
+				if isOAuth {
+					token = entry.AccessToken
 				}
+			case isOAuth:
 				if err := checkIssuer(identifier, entry.Issuer, c.config.GetAPIEndpoint()); err != nil {
 					return err
 				}
@@ -164,6 +195,10 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 					return err
 				}
 				token = fresh
+			default:
+				if err := c.checkPastedEndpoint(identifier, entry.Endpoint); err != nil {
+					return err
+				}
 			}
 			c.config.SetAPIKey(token)
 			return nil
@@ -175,6 +210,20 @@ func (c *CLI) createIdentifierCommand(identifier, token string) *cobra.Command {
 	return parent
 }
 
+// callsNoAPI reports whether cmd runs without calling the API, so it needs no
+// credential check: validate parses files locally, and so does collect
+// --dry-run.
+func callsNoAPI(cmd *cobra.Command) bool {
+	switch cmd.Name() {
+	case "validate":
+		return true
+	case "collect":
+		dryRun, _ := cmd.Flags().GetBool("dry-run")
+		return dryRun
+	}
+	return false
+}
+
 // checkIssuer refuses an OAuth alias whose issuer is not the API endpoint's
 // origin. Its tokens were issued by that server alone: sending them, or
 // refreshing them on a 401, against another endpoint (a QF_API_URL override, or
@@ -183,15 +232,39 @@ func checkIssuer(id, issuer, endpoint string) error {
 	if oauth.SameOrigin(issuer, endpoint) {
 		return nil
 	}
-	return issuerMismatchError{id: id, issuer: issuer, endpoint: endpoint}
+	return originMismatchError{id: id, verb: "was signed in at", saved: issuer, endpoint: endpoint}
 }
 
-type issuerMismatchError struct{ id, issuer, endpoint string }
+// checkPastedEndpoint refuses a pasted token saved for another API endpoint's
+// origin than the one in use. An entry saved before endpoints were recorded
+// carries none: it is still sent, for compatibility, with a warning when the
+// endpoint is not the default.
+func (c *CLI) checkPastedEndpoint(id, saved string) error {
+	endpoint := c.config.GetAPIEndpoint()
+	if saved == "" {
+		if !c.config.UsesDefaultEndpoint() {
+			c.warn(strconv.Quote(id) + " has no saved API endpoint; its token is being sent to " + origin(endpoint) +
+				" (QF_API_URL is not the default endpoint). Run qf login " + id + " again to bind it to one.")
+		}
+		return nil
+	}
+	if oauth.SameOrigin(saved, endpoint) {
+		return nil
+	}
+	return originMismatchError{id: id, verb: "was saved for", saved: saved, endpoint: endpoint}
+}
 
-func (e issuerMismatchError) Error() string {
-	return strconv.Quote(e.id) + " was signed in at " + e.issuer + ", but the API endpoint is " + e.endpoint +
+// originMismatchError is a saved credential used against an API endpoint other
+// than the one it belongs to.
+type originMismatchError struct{ id, verb, saved, endpoint string }
+
+func (e originMismatchError) Error() string {
+	return strconv.Quote(e.id) + " " + e.verb + " " + e.saved + ", but the API endpoint is " + e.endpoint +
 		". Unset QF_API_URL, or run qf login " + e.id + " again."
 }
+
+// Is makes the mismatch an oauth.ErrOriginMismatch, which exits 3.
+func (e originMismatchError) Is(target error) bool { return target == oauth.ErrOriginMismatch }
 
 // buildAuthedSubtree returns a fresh slice of authed subcommands. Each call
 // produces new *cobra.Command instances; do NOT share these pointers across
@@ -218,6 +291,17 @@ func (c *CLI) buildAuthedSubtree() []*cobra.Command {
 	}
 }
 
+// exitCodeHelp is the exit-code list in `collect --help`, one line per code,
+// built from exitcode.Table() so the help cannot drift from what qf returns.
+func exitCodeHelp() string {
+	var b strings.Builder
+	b.WriteString("Exit codes:\n")
+	for _, e := range exitcode.Table() {
+		fmt.Fprintf(&b, "  %d  %s\n", e.Code, e.Meaning)
+	}
+	return b.String()
+}
+
 // createCollectCommand creates the collect subcommand
 func (c *CLI) createCollectCommand() *cobra.Command {
 	var (
@@ -236,6 +320,7 @@ func (c *CLI) createCollectCommand() *cobra.Command {
 		output          string
 		artifactsDir    string
 		warnOnPlanLimit bool
+		allowEmpty      bool
 	)
 
 	cmd := &cobra.Command{
@@ -246,10 +331,10 @@ func (c *CLI) createCollectCommand() *cobra.Command {
 Files can be specified as arguments, using glob patterns, or as a directory.
 The format is auto-detected if not specified.
 
-Exit codes: 0 success, 1 other failure, 3 token rejected (401), 4 plan limit or
-access denied (402/403), 5 not found (404), 7 temporary, safe to retry (429/5xx).
+` + exitCodeHelp() + `
 With --warn-on-plan-limit, an upload refused because of a plan limit warns and
-exits 0 instead of 4.`,
+exits 0 instead of 4. Files that hold no tests fail with exit 1 and nothing is
+uploaded, a --dry-run included, unless --allow-empty is given.`,
 		Example: `  # Collect JUnit XML files for project 'my-app'
   qf my-app collect results.xml --format junit
 
@@ -269,6 +354,9 @@ exits 0 instead of 4.`,
 
   # Output parsed results as JSON
   qf my-app collect results.xml --dry-run --output json
+
+  # Upload, then print the launch number and counts as one JSON line
+  qf my-app collect results.xml --output json
 
   # Do not fail the CI job when a plan limit refuses the upload
   qf my-app collect results.xml --warn-on-plan-limit`,
@@ -290,6 +378,7 @@ exits 0 instead of 4.`,
 				uploadArtifacts: uploadArtifacts,
 				artifactsDir:    artifactsDir,
 				warnOnPlanLimit: warnOnPlanLimit,
+				allowEmpty:      allowEmpty,
 			})
 		},
 	}
@@ -306,11 +395,14 @@ exits 0 instead of 4.`,
 	cmd.Flags().Int64Var(&milestone, "milestone", 0, "Milestone sequence number to link this launch to (or $QF_MILESTONE)")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch name")
 	cmd.Flags().StringVar(&commit, "commit", "", "Git commit hash")
-	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "Request timeout")
+	// 0, not a real duration, so an unset flag falls through to QF_TIMEOUT or the
+	// config's 120s default; SetTimeout skips 0 (CLI-001).
+	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Request timeout (default: $QF_TIMEOUT or 2m)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Parse files without sending")
 	cmd.Flags().BoolVar(&shard, "shard", false,
 		"Treat each input file as one parallel shard of the same run, numbered by argument position starting at 0 (requires 2+ files). Does not apply to a single file. WARNING: with a glob, files are numbered in lexical filename order (t1, t10, t100, t2, ...), which is NOT a stable per-shard identity — adding, renaming or losing a file shifts every later index. List the files explicitly, in shard order, when the index has to be stable across runs.")
-	cmd.Flags().StringVarP(&output, "output", "o", "", "Output format for dry-run (json)")
+	cmd.Flags().StringVarP(&output, "output", "o", "",
+		"Output format (json): with --dry-run the parsed report; otherwise one summary line on stdout after the upload")
 	cmd.Flags().StringVar(&uploadArtifacts, "upload-artifacts", "",
 		"Comma-separated artifact kinds to upload, ADDED to what is already uploaded by default: "+
 			strings.Join(domain.AllArtifactKinds(), ", ")+". Screenshots (image) upload by default; "+
@@ -334,9 +426,14 @@ exits 0 instead of 4.`,
 			"reports, test cases or test suites), print a warning and exit 0 instead of 4. The results "+
 			"are NOT uploaded. Every other failure, a frozen workspace included, still fails. Also "+
 			"settable via QF_WARN_ON_PLAN_LIMIT=true.")
+	cmd.Flags().BoolVar(&allowEmpty, "allow-empty", false, allowEmptyUsage)
 
 	return cmd
 }
+
+// allowEmptyUsage is the --allow-empty help shared by collect and validate.
+const allowEmptyUsage = "Accept report files that hold no tests. Without it they fail with exit 1 " +
+	"and collect uploads nothing. Also settable via QF_ALLOW_EMPTY=true."
 
 type collectOptions struct {
 	format      string
@@ -361,6 +458,9 @@ type collectOptions struct {
 	// warnOnPlanLimit is --warn-on-plan-limit: a plan-limit refusal of the upload
 	// warns instead of failing the command.
 	warnOnPlanLimit bool
+	// allowEmpty is --allow-empty: a report set with no tests is uploaded rather
+	// than refused. False means the flag was not given, so QF_ALLOW_EMPTY decides.
+	allowEmpty bool
 }
 
 // validPlatforms mirrors the server's launch platform enum
@@ -467,9 +567,16 @@ func applyCollectOptions(cfg *config.Config, opts collectOptions) error {
 	cfg.SetTimeout(opts.timeout)
 	cfg.SetDryRun(opts.dryRun)
 	cfg.SetShard(opts.shard)
+	// Only when given, so the flag's false default cannot undo QF_ALLOW_EMPTY=true.
+	if opts.allowEmpty {
+		cfg.SetAllowEmpty(true)
+	}
 	cfg.ArtifactsDir = opts.artifactsDir
 	return nil
 }
+
+// readFileFn reads a report for the run-identity probe; tests count its calls.
+var readFileFn = os.ReadFile
 
 // runMeta is what one report file says about the run it belongs to.
 type runMeta struct {
@@ -483,10 +590,10 @@ type runMeta struct {
 // Files without one — every report produced before reporters started stamping
 // it — land under "" and are deliberately NOT treated as a distinct run, so an
 // older reporter keeps working exactly as before.
-func runGroups(files []string) map[string][]runMeta {
+func runGroups(files []string, maxBytes int64) map[string][]runMeta {
 	groups := make(map[string][]runMeta)
 	for _, f := range files {
-		m := readRunMeta(f)
+		m := readRunMeta(f, maxBytes)
 		groups[m.runID] = append(groups[m.runID], m)
 	}
 	return groups
@@ -500,12 +607,21 @@ func runGroups(files []string) map[string][]runMeta {
 //
 // modTime is carried as the ordering fallback for a report whose timestamp is
 // missing or unparseable, so selection stays total — see selectCurrentRun.
-func readRunMeta(path string) runMeta {
+//
+// Only a .json file of at most maxBytes is read: only a JSON report can carry
+// metadata.runId, and a larger file is refused by the parser's size check, so
+// reading it whole here first would only cost memory.
+func readRunMeta(path string, maxBytes int64) runMeta {
 	m := runMeta{path: path}
-	if info, err := os.Stat(path); err == nil {
-		m.modTime = info.ModTime()
+	info, err := os.Stat(path)
+	if err != nil {
+		return m
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // path comes from the user's own argument list
+	m.modTime = info.ModTime()
+	if !strings.EqualFold(filepath.Ext(path), ".json") || info.Size() > maxBytes {
+		return m
+	}
+	data, err := readFileFn(path)
 	if err != nil {
 		return m
 	}
@@ -548,8 +664,8 @@ func readRunMeta(path string) runMeta {
 // mixed-version directory where an updated reporter and an older one both
 // describe one real run. Excluding them to guard against stale data would drop
 // live results.
-func selectCurrentRun(files []string, allowMixed bool, warn io.Writer) []string {
-	groups := runGroups(files)
+func selectCurrentRun(files []string, allowMixed bool, maxBytes int64, warn io.Writer) []string {
+	groups := runGroups(files, maxBytes)
 
 	known := make([]string, 0, len(groups))
 	for id := range groups {
@@ -650,21 +766,15 @@ func resolveFramework(format string) (domain.Framework, error) {
 	return framework, nil
 }
 
-// validateOutputOption rejects --output rather than silently ignoring it (API-01). It
-// only affects dry runs and only supports "json"; previously "--output yaml", or
-// "--output json" without --dry-run, just uploaded as normal with no hint that the flag
-// did nothing.
+// validateOutputOption rejects an unsupported --output rather than silently
+// ignoring it (API-01); previously "--output yaml" just uploaded as normal with no
+// hint that the flag did nothing. Only "json" is supported: with --dry-run it
+// prints the parsed report, otherwise one summary line after the upload.
 func validateOutputOption(opts collectOptions) error {
-	if opts.output == "" {
+	if opts.output == "" || opts.output == "json" {
 		return nil
 	}
-	if opts.output != "json" {
-		return fmt.Errorf("unsupported output format: %q (only 'json' is supported)", opts.output)
-	}
-	if !opts.dryRun {
-		return errors.New("--output only applies to --dry-run; add --dry-run to print the parsed report")
-	}
-	return nil
+	return fmt.Errorf("unsupported output format: %q (only 'json' is supported)", opts.output)
 }
 
 func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOptions) error {
@@ -709,7 +819,7 @@ func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOption
 	// than refused — see selectCurrentRun.
 	// os.Stderr, not printInfo: --quiet must not hide the fact that files
 	// were left out of the upload.
-	files = selectCurrentRun(files, opts.allowMixed, os.Stderr)
+	files = selectCurrentRun(files, opts.allowMixed, c.config.GetMaxFileSize(), os.Stderr)
 
 	framework, err := resolveFramework(opts.format)
 	if err != nil {
@@ -720,8 +830,8 @@ func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOption
 		return err
 	}
 
-	// Create context with timeout
-	ctx, cancel := context.WithTimeout(ctx, opts.timeout)
+	// The effective timeout: --timeout if given, else QF_TIMEOUT, else 120s.
+	ctx, cancel := context.WithTimeout(ctx, c.config.GetTimeout())
 	defer cancel()
 
 	if !c.config.IsQuiet() {
@@ -733,27 +843,58 @@ func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOption
 		return c.printReportJSON(ctx, files, framework)
 	}
 
-	if err := c.reportService.ProcessTestResults(ctx, files, framework); err != nil {
+	summary, err := c.reportService.ProcessTestResults(ctx, files, framework)
+	if err != nil {
 		if reason, ok := planLimitReason(err); ok && opts.warnOnPlanLimit {
 			// Not printInfo: --quiet must not hide that the results are missing. And
 			// no success line follows, because nothing was collected.
 			c.warn("test results were NOT uploaded: this workspace has reached a plan limit. " +
 				"Not failing the build because --warn-on-plan-limit or QF_WARN_ON_PLAN_LIMIT is set. " +
 				"Reason from Qualflare: " + reason)
-			return nil
+			// The exit is 0, so a --output json reader still gets its line: the
+			// parsed counts with launch 0 (a failed send has no launch).
+			return c.printSummaryJSON(opts, summary)
+		}
+		if errors.Is(err, ports.ErrNoTests) {
+			return err // already the whole message, with the --allow-empty hint
 		}
 		return fmt.Errorf("failed to process test results: %w", err)
 	}
 
-	if !c.config.IsQuiet() {
-		if opts.dryRun {
-			c.printSuccess("Test results parsed successfully (dry run)")
-		} else {
-			c.printSuccess("Test results collected successfully")
-		}
+	// printSuccess is a no-op under --quiet.
+	switch {
+	case opts.dryRun:
+		c.printSuccess("Test results parsed successfully (dry run) (%s)", summaryCounts(summary))
+	case summary.Launch > 0:
+		c.printSuccess("Test results collected successfully (launch #%d; %s)", summary.Launch, summaryCounts(summary))
+	default:
+		c.printSuccess("Test results collected successfully (%s)", summaryCounts(summary))
 	}
 
-	return nil
+	return c.printSummaryJSON(opts, summary)
+}
+
+// summaryCounts is the counts part of collect's OK line, shared by the upload
+// and the dry-run line.
+func summaryCounts(s ports.UploadSummary) string {
+	return fmt.Sprintf("%d tests: %d passed, %d failed, %d skipped, %d errors",
+		s.Total, s.Passed, s.Failed, s.Skipped, s.Errors)
+}
+
+// printSummaryJSON writes the `--output json` line of an upload to stdout: one
+// JSON object, launch 0 when there is no launch number. It always prints when
+// asked, --quiet included, because stdout is the command's data. Dry runs never
+// get here with --output json: they print the parsed report instead.
+func (c *CLI) printSummaryJSON(opts collectOptions, s ports.UploadSummary) error {
+	if opts.output != "json" {
+		return nil
+	}
+	line, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("failed to marshal summary: %w", err)
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(line))
+	return err
 }
 
 // planLimitReason returns the server's reason when err is a refusal because of a
@@ -784,6 +925,11 @@ func (c *CLI) printReportJSON(ctx context.Context, files []string, framework dom
 		return err
 	}
 
+	// The same rule as ProcessTestResults applies: this is a dry run too.
+	if !c.config.AllowEmpty() && reportTestCount(report) == 0 {
+		return ports.NoTestsError(len(files))
+	}
+
 	jsonData, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal report: %w", err)
@@ -793,14 +939,28 @@ func (c *CLI) printReportJSON(ctx context.Context, files []string, framework dom
 	return nil
 }
 
+// reportTestCount is the number of tests over every suite of the report.
+func reportTestCount(report *domain.Launch) int {
+	total := 0
+	for i := range report.Suites {
+		total += report.Suites[i].TotalTests
+	}
+	return total
+}
+
 // createValidateCommand creates the validate subcommand
 func (c *CLI) createValidateCommand() *cobra.Command {
-	var format string
+	var (
+		format     string
+		allowEmpty bool
+	)
 
 	cmd := &cobra.Command{
 		Use:   "validate [files...]",
 		Short: "Validate test result files without sending",
-		Long:  `Validate that test result files can be parsed correctly without sending them.`,
+		Long: `Validate that test result files can be parsed correctly without sending them.
+
+A file that holds no tests is invalid unless --allow-empty is given.`,
 		Example: `  # Validate a single file
   qf <id> validate results.xml
 
@@ -811,16 +971,22 @@ func (c *CLI) createValidateCommand() *cobra.Command {
   qf <id> validate *.xml`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return c.runValidate(cmd.Context(), args, format)
+			return c.runValidate(cmd.Context(), args, format, allowEmpty)
 		},
 	}
 
 	cmd.Flags().StringVarP(&format, "format", "f", "", "Test framework format to validate against")
+	cmd.Flags().BoolVar(&allowEmpty, "allow-empty", false, allowEmptyUsage)
 
 	return cmd
 }
 
-func (c *CLI) runValidate(ctx context.Context, files []string, formatStr string) error {
+func (c *CLI) runValidate(ctx context.Context, files []string, formatStr string, allowEmpty bool) error {
+	// Only when given, so the flag's false default cannot undo QF_ALLOW_EMPTY=true.
+	if allowEmpty {
+		c.config.SetAllowEmpty(true)
+	}
+
 	var framework domain.Framework
 	if formatStr != "" {
 		framework = domain.Framework(strings.ToLower(formatStr))
@@ -838,9 +1004,13 @@ func (c *CLI) runValidate(ctx context.Context, files []string, formatStr string)
 
 	hasErrors := false
 	for _, result := range results {
-		if result.Valid {
+		switch {
+		case result.Valid && result.TestCount == 0 && !c.config.AllowEmpty():
+			c.printError("%s: invalid - no tests found (use --allow-empty if this is expected)", result.FilePath)
+			hasErrors = true
+		case result.Valid:
 			c.printSuccess("%s: valid (%s, %d tests)", result.FilePath, result.Framework, result.TestCount)
-		} else {
+		default:
 			c.printError("%s: invalid - %s", result.FilePath, result.Error)
 			hasErrors = true
 		}

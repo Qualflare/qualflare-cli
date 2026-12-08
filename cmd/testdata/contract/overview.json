@@ -1,0 +1,86 @@
+{
+  "window": {
+    "from": "2026-11-30",
+    "to": "2026-12-06",
+    "days": 7
+  },
+  "buckets": [
+    "2026-11-30",
+    "2026-12-01",
+    "2026-12-02",
+    "2026-12-03",
+    "2026-12-04",
+    "2026-12-05",
+    "2026-12-06"
+  ],
+  "kpis": [
+    {
+      "key": "successRate",
+      "label": "Success rate",
+      "unit": "percent",
+      "latest": 95,
+      "previous": 93.4,
+      "percentChange": 1.71,
+      "trend": "up",
+      "target": 98,
+      "values": [92.5, null, 94, 96.1, 93.8, 100, 95]
+    },
+    {
+      "key": "flakeRate",
+      "label": "Flake rate",
+      "unit": "percent",
+      "latest": 1.7,
+      "previous": 2.1,
+      "percentChange": -19.05,
+      "trend": "down",
+      "target": 2,
+      "values": [2.4, null, 1.9, 2, 1.6, 0, 1.7]
+    },
+    {
+      "key": "launchP90",
+      "label": "Launch p90",
+      "unit": "seconds",
+      "latest": 412,
+      "previous": 398.5,
+      "percentChange": 3.39,
+      "trend": "up",
+      "target": null,
+      "values": [401, null, 388, 420, 405, 397, 412]
+    },
+    {
+      "key": "automationRate",
+      "label": "Automation",
+      "unit": "percent",
+      "latest": 81.3,
+      "previous": 81.3,
+      "percentChange": 0,
+      "trend": "none",
+      "target": 85,
+      "values": [81.3, 81.3, 81.3, 81.3, 81.3, 81.3, 81.3]
+    },
+    {
+      "key": "defectsOpened",
+      "label": "Defects opened",
+      "unit": "count",
+      "latest": 1,
+      "previous": null,
+      "percentChange": null,
+      "trend": "neutral",
+      "target": null,
+      "values": [0, 0, 2, 0, 1, 0, 1]
+    },
+    {
+      "key": "launches",
+      "label": "Launches",
+      "unit": "count",
+      "latest": 3,
+      "previous": 4.6,
+      "percentChange": -34.78,
+      "trend": "down",
+      "target": null,
+      "values": [5, 0, 4, 6, 3, 2, 3]
+    }
+  ],
+  "warnings": [],
+  "dataThrough": "2026-12-06T09:20:00Z"
+}

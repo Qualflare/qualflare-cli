@@ -168,17 +168,16 @@ func TestLoad_CorruptToml_Errors(t *testing.T) {
 	}
 }
 
-// TestLoad_LoosePermsStillLoads (SEC-05) confirms Load warns but does NOT fail on
-// a group/world-accessible credential file — failing would lock the user out.
+// TestLoad_LoosePermsStillLoads (SEC-05) confirms Load does NOT fail on a
+// group/world-accessible credential file — failing would lock the user out.
 func TestLoad_LoosePermsStillLoads(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.toml")
-	if err := os.WriteFile(path, []byte("schema_version = 1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(path); err != nil {
-		t.Fatalf("Load must not fail on a 0644 file (warn only): %v", err)
-	}
+	resetPermSeams(t)
+	path := writeStoreFile(t, t.TempDir(), 0o644)
+	captureStderr(t, func() {
+		if _, err := Load(path); err != nil {
+			t.Fatalf("Load must not fail on a 0644 file: %v", err)
+		}
+	})
 }
 
 const pastedFixture = `schema_version = 1
@@ -311,5 +310,37 @@ func TestRenameRetrying(t *testing.T) {
 	rename, calls = flaky(1)
 	if err := renameRetrying("linux", rename, "a", "b"); err == nil || *calls != 1 {
 		t.Errorf("linux: err = %v after %d calls, want failure after 1", err, *calls)
+	}
+}
+
+func TestStore_SetBoundRoundTrip(t *testing.T) {
+	path := newTempStorePath(t)
+	s, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	s.SetBound("bound", "qfp_bound", "https://api.example.test")
+	s.Set("legacy", "qfp_legacy")
+	if err := s.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if e, _ := got.Entry("bound"); e.Token != "qfp_bound" || e.Endpoint != "https://api.example.test" {
+		t.Errorf("bound entry = %+v, want its token and endpoint", e)
+	}
+	if e, _ := got.Entry("legacy"); e.Token != "qfp_legacy" || e.Endpoint != "" {
+		t.Errorf("legacy entry = %+v, want its token and no endpoint", e)
+	}
+
+	raw, _ := os.ReadFile(path)
+	if n := strings.Count(string(raw), "endpoint"); n != 1 {
+		t.Errorf("endpoint appears %d times, want 1 (only the SetBound entry):\n%s", n, raw)
+	}
+	if !strings.Contains(string(raw), "  [identifiers.legacy]\n    token = \"qfp_legacy\"\n") {
+		t.Errorf("Set entry is not a bare token block:\n%s", raw)
 	}
 }

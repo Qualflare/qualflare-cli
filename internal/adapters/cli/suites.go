@@ -23,8 +23,9 @@ func (c *CLI) createSuitesCommand() *cobra.Command {
 
 	var query string
 	cmd.AddCommand(c.newListCommand(listSpec{
-		short:     "List test suites",
-		paginated: true,
+		short:      "List test suites",
+		paginated:  true,
+		sortFields: []string{"seq", "name", "priority", "caseCount", "teamName", "coverageScore", "createdAt", "updatedAt"},
 		registerFilters: func(lc *cobra.Command) {
 			lc.Flags().StringVar(&query, "query", "", "Search query")
 		},

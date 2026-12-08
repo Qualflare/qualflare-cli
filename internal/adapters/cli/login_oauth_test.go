@@ -6,8 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,15 +166,6 @@ func TestLogin_TokenSourcesSkipOAuth(t *testing.T) {
 		}
 		assertPasted(t, storePath, "qf_arg")
 	})
-	t.Run("QF_TOKEN", func(t *testing.T) {
-		t.Setenv("QF_TOKEN", "qf_env")
-		c, storePath := newCLIForLoginTest(t)
-		stubLoginHooks(t, true)
-		if _, err := runLoginCmd(t, c, "myapp"); err != nil {
-			t.Fatalf("login: %v", err)
-		}
-		assertPasted(t, storePath, "qf_env")
-	})
 	t.Run("piped stdin", func(t *testing.T) {
 		t.Setenv("QF_TOKEN", "")
 		c, storePath := newCLIForLoginTest(t)
@@ -232,6 +227,46 @@ func TestLogin_DiscoveryErrorStops(t *testing.T) {
 	}
 	if _, ok := reloadEntry(t, storePath); ok {
 		t.Fatal("an entry was saved after a failed discovery")
+	}
+}
+
+// An auth server that cannot answer discovery now (429 or a 5xx) fails the
+// sign-in with oauth.ErrAuthServerUnavailable, which exits 7 (retry later)
+// rather than 1. The hint to paste a token instead stays, and nothing is saved.
+func TestLogin_AuthServerOutageIsTransient(t *testing.T) {
+	t.Setenv("QF_TOKEN", "")
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			c, storePath := newCLIForLoginTest(t)
+			stubLoginHooks(t, true)
+			discoverOAuth = oauth.Discover // the real discovery, against the stub below
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				if r.URL.Path != "/.well-known/oauth-authorization-server" {
+					t.Errorf("request to %s, want only the metadata request", r.URL.Path)
+				}
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(srv.Close)
+			c.config.APIEndpoint = srv.URL
+
+			_, err := runLoginCmd(t, c, "myapp")
+			if !errors.Is(err, oauth.ErrAuthServerUnavailable) {
+				t.Fatalf("login = %v, want oauth.ErrAuthServerUnavailable", err)
+			}
+			for _, want := range []string{"sign in: ", strconv.Itoa(status), "qf login myapp --with-token pastes a token instead"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should contain %q", err, want)
+				}
+			}
+			if n := hits.Load(); n != 1 {
+				t.Errorf("%d requests, want 1", n)
+			}
+			if _, ok := reloadEntry(t, storePath); ok {
+				t.Fatal("an entry was saved after a failed discovery")
+			}
+		})
 	}
 }
 
@@ -381,7 +416,6 @@ func TestLogin_TimeoutNamesAlias(t *testing.T) {
 func TestLogin_NoBrowserRefusedWhereItCannotApply(t *testing.T) {
 	cases := []struct {
 		name    string
-		env     string
 		tty     bool
 		piped   string
 		args    []string
@@ -391,14 +425,12 @@ func TestLogin_NoBrowserRefusedWhereItCannotApply(t *testing.T) {
 			wantErr: "[no-browser with-token] were all set"},
 		{name: "token argument", tty: true, args: []string{"myapp", "qf_arg", "--no-browser"},
 			wantErr: "--no-browser signs in through the browser and cannot be used with a token argument"},
-		{name: "QF_TOKEN", env: "qf_env", tty: true, args: []string{"myapp", "--no-browser"},
-			wantErr: "--no-browser signs in through the browser, but QF_TOKEN is set: unset it, or drop --no-browser"},
 		{name: "stdin not a terminal", piped: "qf_piped\n", args: []string{"myapp", "--no-browser"},
 			wantErr: "--no-browser needs a terminal to paste the sign-in code into, and stdin is not one"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("QF_TOKEN", tc.env)
+			t.Setenv("QF_TOKEN", "")
 			c, storePath := newCLIForLoginTest(t)
 			h := stubLoginHooks(t, tc.tty)
 			if tc.piped != "" {

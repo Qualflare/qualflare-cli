@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"qualflare-cli/internal/auth"
 )
@@ -38,8 +39,9 @@ type qfResult struct {
 	exit       int
 	stdout     string
 	stderr     string
-	collects   int32 // POSTs to /collect
-	uploadURLs int32 // POSTs to /attachments/upload-url
+	collects   int32  // POSTs to /collect
+	uploadURLs int32  // POSTs to /attachments/upload-url
+	apiURL     string // QF_API_URL for the run: the stub's origin
 }
 
 // refuseCollect answers every /collect with the given status and body.
@@ -70,30 +72,61 @@ func writeReports(t *testing.T, names ...string) []string {
 	return paths
 }
 
+// runOpts is one in-process qf run.
+type runOpts struct {
+	// handler answers the API; nil leaves the API unreachable (a closed port).
+	handler http.Handler
+	// env is applied on top of a clean environment.
+	env map[string]string
+	// args is the full argv after "qf"; nothing is prefixed.
+	args []string
+	// saveDemoToken saves a pasted "demo" entry into the store first, bound to
+	// the stub's endpoint.
+	saveDemoToken bool
+	// seed edits the store after saveDemoToken and before it is saved.
+	seed func(t *testing.T, s *auth.Store)
+}
+
 // runQF runs `qf demo <args...>` in-process against handler, with env applied on
-// top of a clean environment. A nil handler leaves the API unreachable.
+// top of a clean environment and a pasted "demo" entry saved. A nil handler
+// leaves the API unreachable.
 func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...string) qfResult {
+	t.Helper()
+	return runQFWith(t, runOpts{
+		handler:       handler,
+		env:           env,
+		args:          append([]string{"demo"}, args...),
+		saveDemoToken: true,
+	})
+}
+
+// runQFWith runs `qf <opts.args...>` in-process. The store is written only when
+// opts saves or seeds an entry, so a run without either starts with no
+// config.toml at all.
+func runQFWith(t *testing.T, opts runOpts) qfResult {
 	t.Helper()
 
 	var res qfResult
+	var srv *httptest.Server
 	apiURL := ""
-	if handler == nil {
+	if opts.handler == nil {
 		closed := httptest.NewServer(http.NotFoundHandler())
 		apiURL = closed.URL
 		closed.Close()
 	} else {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case collectPath:
 				atomic.AddInt32(&res.collects, 1)
 			case "/api/v1/attachments/upload-url":
 				atomic.AddInt32(&res.uploadURLs, 1)
 			}
-			handler.ServeHTTP(w, r)
+			opts.handler.ServeHTTP(w, r)
 		}))
 		t.Cleanup(srv.Close)
 		apiURL = srv.URL
 	}
+	res.apiURL = apiURL
 
 	home := t.TempDir()
 	for key, value := range map[string]string{
@@ -106,24 +139,35 @@ func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...st
 		"QF_QUIET":              "",
 		"QF_VERBOSE":            "",
 		"QF_DEBUG":              "",
+		// An ambient value in a developer's or CI's shell must not leak in.
+		"QF_TOKEN":       "",
+		"QF_TIMEOUT":     "",
+		"QF_ALLOW_EMPTY": "",
 	} {
 		t.Setenv(key, value)
 	}
-	for key, value := range env {
+	for key, value := range opts.env {
 		t.Setenv(key, value)
 	}
 
-	storePath, err := auth.DefaultPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := auth.Load(storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.Set("demo", "qf_test_token")
-	if err := store.Save(); err != nil {
-		t.Fatal(err)
+	if opts.saveDemoToken || opts.seed != nil {
+		storePath, err := auth.DefaultPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := auth.Load(storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opts.saveDemoToken {
+			store.SetBound("demo", "qf_test_token", apiURL)
+		}
+		if opts.seed != nil {
+			opts.seed(t, store)
+		}
+		if err := store.Save(); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	stdoutFile, err := os.CreateTemp(t.TempDir(), "stdout")
@@ -138,11 +182,16 @@ func runQF(t *testing.T, handler http.Handler, env map[string]string, args ...st
 	defer func() { _ = stderrFile.Close() }()
 
 	oldArgs, oldStdout, oldStderr := os.Args, os.Stdout, os.Stderr
-	os.Args = append([]string{"qf", "demo"}, args...)
+	os.Args = append([]string{"qf"}, opts.args...)
 	os.Stdout, os.Stderr = stdoutFile, stderrFile
 	defer func() { os.Args, os.Stdout, os.Stderr = oldArgs, oldStdout, oldStderr }()
 
 	res.exit = run()
+	// A request the CLI gave up on (a timeout) can still be in its handler.
+	// Close waits for it, so the counts are read after the last handler wrote.
+	if srv != nil {
+		srv.Close()
+	}
 
 	out, err := os.ReadFile(stdoutFile.Name())
 	if err != nil {
@@ -314,8 +363,8 @@ func TestCollectPlanLimit_OptionLeavesOtherFailuresAlone(t *testing.T) {
 
 	t.Run("network error", func(t *testing.T) {
 		res := runQF(t, nil, nil, collectArgs(t, "--warn-on-plan-limit")...)
-		if res.exit != exitGeneric {
-			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitGeneric, res.stderr)
+		if res.exit != exitTransient {
+			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitTransient, res.stderr)
 		}
 		if strings.Contains(res.stderr, notUploadedMarker) {
 			t.Errorf("must not be treated as a plan limit:\n%s", res.stderr)
@@ -336,6 +385,28 @@ func TestCollectPlanLimit_OptionLeavesOtherFailuresAlone(t *testing.T) {
 			t.Errorf("sent %d reports, want 0", res.collects)
 		}
 	})
+}
+
+// --timeout bounds the whole collect: a server slower than the flag allows ends
+// the run with the transient exit, so a CI job knows it may retry (CLI-001).
+func TestCollect_TimeoutExitsTransient(t *testing.T) {
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	res := runQF(t, slow, map[string]string{"QF_RETRY_MAX": "0"}, collectArgs(t, "--timeout", "100ms")...)
+
+	if res.exit != exitTransient {
+		t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitTransient, res.stderr)
+	}
+	if !strings.Contains(res.stderr, "context deadline exceeded") {
+		t.Errorf("stderr does not name the deadline:\n%s", res.stderr)
+	}
 }
 
 // Every input file is merged into one launch and sent in one request, which the
@@ -439,8 +510,8 @@ func TestCollectPlanLimit_AcceptedUploadIsUnchanged(t *testing.T) {
 	}
 }
 
-// --output json is the CLI's one machine-readable collect output. It belongs to
-// --dry-run, which sends nothing, so the option cannot touch it.
+// --output json is the CLI's machine-readable collect output: the parsed report
+// under --dry-run, which sends nothing, and one summary line otherwise.
 func TestCollectPlanLimit_JSONOutputStaysValid(t *testing.T) {
 	refuse := refuseCollect(402, monthlyLimitBody)
 
@@ -462,14 +533,26 @@ func TestCollectPlanLimit_JSONOutputStaysValid(t *testing.T) {
 		}
 	})
 
-	t.Run("--output without --dry-run is still rejected", func(t *testing.T) {
+	// Without --dry-run, --output json prints one summary line. A refusal the
+	// option absorbed has no launch, so it is 0; the warning stays on stderr.
+	t.Run("--output without --dry-run prints launch 0 after an absorbed refusal", func(t *testing.T) {
 		res := runQF(t, refuse, nil, collectArgs(t, "--warn-on-plan-limit", "--output", "json")...)
 
-		if res.exit != exitGeneric {
-			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitGeneric, res.stderr)
+		if res.exit != exitOK {
+			t.Errorf("exit = %d, want %d; stderr:\n%s", res.exit, exitOK, res.stderr)
 		}
-		if res.collects != 0 {
-			t.Errorf("sent %d reports, want 0", res.collects)
+		if res.collects != 1 {
+			t.Errorf("sent %d reports, want 1", res.collects)
+		}
+		const want = `{"launch":0,"total":1,"passed":1,"failed":0,"skipped":0,"errors":0}` + "\n"
+		if res.stdout != want {
+			t.Errorf("stdout = %q, want exactly %q", res.stdout, want)
+		}
+		if !strings.Contains(res.stderr, "warning: ") || !strings.Contains(res.stderr, notUploadedMarker) {
+			t.Errorf("stderr lacks the plan-limit warning:\n%s", res.stderr)
+		}
+		if strings.Contains(res.stderr, successMarker) {
+			t.Errorf("refused results reported as collected:\n%s", res.stderr)
 		}
 	})
 }

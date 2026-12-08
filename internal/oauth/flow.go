@@ -3,6 +3,8 @@ package oauth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -93,7 +95,7 @@ func Login(ctx context.Context, md Metadata, opts LoginOptions) (Credential, err
 	var code string
 	var err error
 	if opts.NoBrowser {
-		code, err = codeFromUser(ctx, cfg, md, state, verifier, opts, out)
+		code, err = codeFromUser(ctx, cfg, md, state, verifier, opts, out, timeout)
 	} else {
 		code, err = codeFromLoopback(ctx, cfg, md, state, verifier, opts, out, timeout)
 	}
@@ -164,10 +166,20 @@ func overSSH() bool {
 	return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != ""
 }
 
+// VerificationCode is the code the approval page shows for a paste-code
+// sign-in: the first 8 hex digits of SHA-256 of the S256 code_challenge,
+// uppercase, written ABCD-EF01. api-service derives it the same way.
+func VerificationCode(codeChallenge string) string {
+	sum := sha256.Sum256([]byte(codeChallenge))
+	h := strings.ToUpper(hex.EncodeToString(sum[:4]))
+	return h[:4] + "-" + h[4:]
+}
+
 // codeFromUser prints the authorize URL with the server's code page as the
-// redirect and reads back the code the user pastes.
+// redirect, then the verification code the approval page shows, and reads back
+// the code the user pastes within timeout.
 func codeFromUser(ctx context.Context, cfg *oauth2.Config, md Metadata, state, verifier string,
-	opts LoginOptions, out io.Writer) (string, error) {
+	opts LoginOptions, out io.Writer, timeout time.Duration) (string, error) {
 	if opts.Prompt == nil {
 		return "", errors.New("sign-in without a browser needs a prompt")
 	}
@@ -177,7 +189,13 @@ func codeFromUser(ctx context.Context, cfg *oauth2.Config, md Metadata, state, v
 	}
 	cfg.RedirectURL = origin + cliCodePath
 	authURL := authCodeURL(cfg, md, state, verifier)
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return "", fmt.Errorf("build the authorize URL: %w", err)
+	}
 	_, _ = fmt.Fprintf(out, "Open this URL in a browser on any device to sign in:\n\n  %s\n\n", authURL)
+	_, _ = fmt.Fprintf(out, "Verification code: %s\nCheck that the approval page shows the same code before you approve.\n\n",
+		VerificationCode(u.Query().Get("code_challenge")))
 
 	type line struct {
 		s   string
@@ -188,6 +206,8 @@ func codeFromUser(ctx context.Context, cfg *oauth2.Config, md Metadata, state, v
 		s, err := opts.Prompt("Paste the code shown after signing in: ")
 		lines <- line{s, err}
 	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case l := <-lines:
 		if l.err != nil {
@@ -198,6 +218,8 @@ func codeFromUser(ctx context.Context, cfg *oauth2.Config, md Metadata, state, v
 			return "", errors.New("no sign-in code entered")
 		}
 		return code, nil
+	case <-timer.C:
+		return "", timeoutError{after: timeout}
 	case <-ctx.Done():
 		return "", fmt.Errorf("sign-in interrupted: %w", ctx.Err())
 	}

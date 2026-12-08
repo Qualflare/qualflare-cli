@@ -19,6 +19,7 @@ var reservedNames = map[string]struct{}{
 	"list-formats": {},
 	"formats":      {},
 	"lf":           {},
+	"validate":     {},
 	"help":         {},
 	"completion":   {},
 	"__complete":   {},

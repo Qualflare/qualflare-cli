@@ -13,6 +13,7 @@ import (
 	"qualflare-cli/internal/config"
 	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/core/ports"
+	"qualflare-cli/internal/exitcode"
 )
 
 // --- the units extracted from runCollect ----------------------------------------------
@@ -92,6 +93,38 @@ func TestApplyCollectOptions(t *testing.T) {
 	})
 }
 
+// An unset --timeout must not beat QF_TIMEOUT (CLI-001): the flag defaults to 0,
+// which SetTimeout ignores, so the env value (or the config's 120s) stays in force.
+func TestCollectTimeout_FlagDefaultFallsThroughToEnv(t *testing.T) {
+	t.Setenv("QF_TIMEOUT", "300s")
+
+	cfg, err := config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCollectOptions(cfg, collectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetTimeout(); got != 300*time.Second {
+		t.Errorf("unset flag: timeout = %v, want QF_TIMEOUT's 5m0s", got)
+	}
+
+	if err := applyCollectOptions(cfg, collectOptions{timeout: 45 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.GetTimeout(); got != 45*time.Second {
+		t.Errorf("explicit flag: timeout = %v, want 45s", got)
+	}
+
+	flag := NewCLI(&stubReportService{}, cfg, nil, nil, nil).createCollectCommand().Flags().Lookup("timeout")
+	if flag == nil {
+		t.Fatal("collect has no --timeout flag")
+	}
+	if flag.DefValue != "0s" {
+		t.Errorf("--timeout default = %q, want \"0s\" (fall through to QF_TIMEOUT or 2m)", flag.DefValue)
+	}
+}
+
 func TestVerifyFilesExist(t *testing.T) {
 	dir := t.TempDir()
 	a := filepath.Join(dir, "a.xml")
@@ -155,7 +188,7 @@ func TestValidateOutputOption(t *testing.T) {
 		{"unset is fine", collectOptions{}, ""},
 		{"json with dry run", collectOptions{output: "json", dryRun: true}, ""},
 		{"unsupported format", collectOptions{output: "yaml", dryRun: true}, "only 'json' is supported"},
-		{"json without dry run", collectOptions{output: "json"}, "only applies to --dry-run"},
+		{"json without dry run prints the upload summary", collectOptions{output: "json"}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,10 +217,10 @@ type stubReportService struct {
 	launch     *domain.Launch
 }
 
-func (s *stubReportService) ProcessTestResults(_ context.Context, files []string, fw domain.Framework) error {
+func (s *stubReportService) ProcessTestResults(_ context.Context, files []string, fw domain.Framework) (ports.UploadSummary, error) {
 	s.processed++
 	s.lastFiles, s.lastFW = files, fw
-	return s.processErr
+	return ports.UploadSummary{}, s.processErr
 }
 
 func (s *stubReportService) ParseTestResults(_ context.Context, files []string, fw domain.Framework) (*domain.Launch, error) {
@@ -323,6 +356,7 @@ func TestRunCollect_DryRunJSONDoesNotUpload(t *testing.T) {
 	opts := baseOpts()
 	opts.dryRun = true
 	opts.output = "json"
+	svc.launch = &domain.Launch{Suites: []domain.Suite{{Name: "s", TotalTests: 1, Passed: 1}}}
 
 	if err := c.runCollect(context.Background(), []string{f}, opts); err != nil {
 		t.Fatalf("runCollect() = %v", err)
@@ -474,6 +508,86 @@ func TestCollectCommand_WarnOnPlanLimitDefaultsFromConfig(t *testing.T) {
 		}
 		if got := flag.DefValue == "true"; got != want {
 			t.Errorf("config %v: flag default = %q", want, flag.DefValue)
+		}
+	}
+}
+
+// --- --allow-empty ----------------------------------------------------------------------
+
+// Only a given --allow-empty sets AllowEmpty: the flag's false default must not
+// overwrite QF_ALLOW_EMPTY=true (the bug CLI-001 fixes for --timeout).
+func TestApplyCollectOptions_AllowEmptyKeepsEnv(t *testing.T) {
+	t.Setenv("QF_ALLOW_EMPTY", "true")
+	cfg, err := config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCollectOptions(cfg, collectOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AllowEmpty() {
+		t.Error("unset --allow-empty turned QF_ALLOW_EMPTY=true off")
+	}
+
+	t.Setenv("QF_ALLOW_EMPTY", "")
+	cfg, err = config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCollectOptions(cfg, collectOptions{allowEmpty: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AllowEmpty() {
+		t.Error("--allow-empty did not set AllowEmpty")
+	}
+}
+
+// The no-tests error is the whole message, not wrapped as a processing failure.
+func TestRunCollect_EmptyReportErrorIsNotWrapped(t *testing.T) {
+	c, svc, f := newCollectCLI(t)
+	c.config.Quiet = true
+	svc.processErr = fmt.Errorf("%w in 1 file(s)", ports.ErrNoTests)
+
+	err := c.runCollect(context.Background(), []string{f}, baseOpts())
+	if !errors.Is(err, ports.ErrNoTests) {
+		t.Fatalf("runCollect() = %v, want ports.ErrNoTests", err)
+	}
+	if err.Error() != svc.processErr.Error() {
+		t.Errorf("error = %q, want %q unwrapped", err, svc.processErr)
+	}
+}
+
+// --dry-run --output json takes its own path, and follows the same rule.
+func TestRunCollect_EmptyDryRunJSONFails(t *testing.T) {
+	c, svc, f := newCollectCLI(t)
+	c.config.Quiet = true
+	svc.launch = &domain.Launch{Suites: []domain.Suite{{Name: "empty"}}}
+	opts := baseOpts()
+	opts.dryRun = true
+	opts.output = "json"
+
+	err := c.runCollect(context.Background(), []string{f}, opts)
+	if !errors.Is(err, ports.ErrNoTests) {
+		t.Fatalf("runCollect() = %v, want ports.ErrNoTests", err)
+	}
+
+	opts.allowEmpty = true
+	if err := c.runCollect(context.Background(), []string{f}, opts); err != nil {
+		t.Fatalf("runCollect() with --allow-empty = %v, want nil", err)
+	}
+}
+
+// `collect --help` lists every exit code with exitcode.Table()'s meaning, so the
+// help a CI author reads cannot drift from the codes run() returns (CLI-020).
+func TestCollectHelpListsEveryExitCode(t *testing.T) {
+	cfg, err := config.NewConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	help := helpOutput(t, NewCLI(&stubReportService{}, cfg, nil, nil, nil).createCollectCommand(), "--help")
+	for _, e := range exitcode.Table() {
+		if want := fmt.Sprintf("%d  %s", e.Code, e.Meaning); !strings.Contains(help, want) {
+			t.Errorf("collect --help lacks %q:\n%s", want, help)
 		}
 	}
 }

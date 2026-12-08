@@ -56,21 +56,29 @@ func (s *ReportService) warnWriter() io.Writer {
 	return s.warn
 }
 
-// ProcessTestResults parses files and sends results to the API
-func (s *ReportService) ProcessTestResults(ctx context.Context, files []string, framework domain.Framework) error {
+// ProcessTestResults parses files and sends results to the API. Once parsing
+// succeeded, the returned summary carries the counts on every path, a failed
+// send included, so a caller that absorbs the failure can still report them.
+func (s *ReportService) ProcessTestResults(ctx context.Context, files []string, framework domain.Framework) (ports.UploadSummary, error) {
 	report, err := s.ParseTestResults(ctx, files, framework)
 	if err != nil {
-		return err
+		return ports.UploadSummary{}, err
+	}
+	summary := summarize(report)
+
+	// Before the dry-run return too: a dry run says what a real run would do.
+	if summary.Total == 0 && !s.config.AllowEmpty() {
+		return summary, ports.NoTestsError(len(files))
 	}
 
 	// Before the dry-run return, so --dry-run shows what would be attached.
 	if err := artifacts.AttachIfRequested(report, s.config.GetArtifactsDir(), s.warnWriter()); err != nil {
-		return err
+		return summary, err
 	}
 
 	// Check for dry run mode
 	if s.config.IsDryRun() {
-		return nil
+		return summary, nil
 	}
 
 	// context.Background(), not ctx: ctx here is runCollect's
@@ -88,10 +96,30 @@ func (s *ReportService) ProcessTestResults(ctx context.Context, files []string, 
 	// After the offload, so only what genuinely could not leave the body (non-image
 	// types, and images whose upload failed) is at risk of being dropped.
 	if err := s.enforceBodyLimit(report); err != nil {
-		return err
+		return summary, err
 	}
 
-	return s.sender.SendReport(ctx, report)
+	seq, err := s.sender.SendReport(ctx, report)
+	if err != nil {
+		return summary, err
+	}
+	summary.Launch = seq
+	return summary, nil
+}
+
+// summarize sums the test counts over every suite of the report, with no
+// launch number yet.
+func summarize(report *domain.Launch) ports.UploadSummary {
+	var sum ports.UploadSummary
+	for i := range report.Suites {
+		suite := &report.Suites[i]
+		sum.Total += suite.TotalTests
+		sum.Passed += suite.Passed
+		sum.Failed += suite.Failed
+		sum.Skipped += suite.Skipped
+		sum.Errors += suite.Errors
+	}
+	return sum
 }
 
 // uploadFiles runs a run's two upload steps, artifacts then inline
@@ -244,7 +272,7 @@ func (s *ReportService) warnStorageFull(r *uploadRefusal) {
 	if first == nil || first.ErrorCode() != ports.CodeStorageExceeded || n == 0 {
 		return
 	}
-	fmt.Fprintf(s.warnWriter(), "storage is full: %d file(s) were not uploaded. %s\n",
+	fmt.Fprintf(s.warnWriter(), "warning: storage is full: %d file(s) were not uploaded. %s\n",
 		n, first.ErrorMessage())
 }
 
@@ -713,7 +741,9 @@ func (s *ReportService) ParseTestResults(ctx context.Context, files []string, fr
 
 		suite, parseErr := s.parseFile(filePath, currentParser)
 		if parseErr != nil {
-			return nil, fmt.Errorf("failed to parse file %s: %w", filePath, parseErr)
+			// A bad file whatever parseErr wraps: a cut-off JSON report fails
+			// with io.ErrUnexpectedEOF, an unreadable one with an errno.
+			return nil, &ports.ParseError{Path: filePath, Err: parseErr}
 		}
 
 		// The rest of --no-capture-output is applied in createReport, which sees only

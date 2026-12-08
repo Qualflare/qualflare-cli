@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/core/ports"
 	"qualflare-cli/internal/version"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +51,9 @@ type Client struct {
 	// sent instead of the configured key, by every goroutine's requests.
 	tokenMu sync.RWMutex
 	token   string
+
+	// loginHint supplies the next step a 401 error shows (WithLoginHint).
+	loginHint func() string
 }
 
 // ClientOption is a function that configures the client
@@ -65,12 +71,21 @@ func WithUnauthorizedRetry(fn UnauthorizedRetry) ClientOption {
 	return func(c *Client) { c.onUnauthorized = fn }
 }
 
+// WithLoginHint sets what a 401 error tells the user to do, for example
+// "run 'qf login myapp' to sign in again". fn is called when the error is
+// built; an empty answer keeps the generic hint.
+func WithLoginHint(fn func() string) ClientOption {
+	return func(c *Client) { c.loginHint = fn }
+}
+
 // NewHTTPClient creates a new HTTP client
 func NewHTTPClient(config ports.ConfigProvider, opts ...ClientOption) *Client {
 	maxRetries, baseDelay, maxDelay := config.GetRetryConfig()
 
+	// No client-level timeout: every caller passes a context with a deadline
+	// (--timeout, QF_TIMEOUT or 120s; uploadBytes' 5 minutes), and that deadline
+	// alone decides when a request gives up (CLI-001).
 	rc := resty.New().
-		SetTimeout(config.GetTimeout()).
 		SetRetryCount(maxRetries).
 		SetRetryWaitTime(baseDelay).
 		SetRetryMaxWaitTime(maxDelay).
@@ -90,6 +105,15 @@ func NewHTTPClient(config ports.ConfigProvider, opts ...ClientOption) *Client {
 				return true
 			}
 			sc := resp.StatusCode()
+			// resty waits as long as a 429 or 503 Retry-After asks, however
+			// long that is. Waiting longer than the client's longest retry
+			// delay is not worth it: fail fast, and the user (exit 7) retries
+			// later (CLI-002).
+			if sc == http.StatusTooManyRequests || sc == http.StatusServiceUnavailable {
+				if delay, ok := parseRetryAfter(resp.Header().Get("Retry-After"), time.Now()); ok && delay > maxDelay {
+					return false
+				}
+			}
 			return sc == http.StatusTooManyRequests ||
 				sc == http.StatusInternalServerError ||
 				sc == http.StatusBadGateway ||
@@ -126,6 +150,31 @@ func NewHTTPClient(config ports.ConfigProvider, opts ...ClientOption) *Client {
 	}
 
 	return c
+}
+
+// parseRetryAfter reads a Retry-After value, integer seconds or an HTTP date,
+// as the delay it asks for from now. ok is false for a missing or unreadable
+// value. A number too large to hold is the longest delay there is; a date in
+// the past is no delay.
+func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		switch {
+		case secs < 0:
+			return 0, false
+		case secs > int64(math.MaxInt64/time.Second):
+			return math.MaxInt64, true
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	at, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
+	}
+	return max(at.Sub(now), 0), true
 }
 
 // currentToken is the token to send: the one a 401 retry obtained, else the
@@ -184,8 +233,9 @@ func (c *Client) Close() {
 	_ = c.resty.Close()
 }
 
-// SendReport sends a report to the API
-func (c *Client) SendReport(ctx context.Context, report *domain.Launch) error {
+// SendReport sends a report to the API and returns the launch's `seq` from the
+// success body, or 0 when the body has none.
+func (c *Client) SendReport(ctx context.Context, report *domain.Launch) (int64, error) {
 	reqURL := c.endpoint + apiBasePath + "/collect"
 	if c.config.IsVerbose() {
 		fmt.Fprintf(os.Stderr, "POST %s\n", reqURL) // diagnostics on stderr (BUG-04)
@@ -203,7 +253,7 @@ func (c *Client) SendReport(ctx context.Context, report *domain.Launch) error {
 		return req
 	})
 	if err != nil {
-		return requestError("send", "failed to send request", err)
+		return 0, requestError("send", "failed to send request", err)
 	}
 
 	if resp.IsStatusSuccess() {
@@ -215,10 +265,23 @@ func (c *Client) SendReport(ctx context.Context, report *domain.Launch) error {
 		for _, reason := range parseCollectWarnings(resp.Bytes()) {
 			fmt.Fprintf(c.warn, "warning: %s\n", reason)
 		}
-		return nil
+		return parseLaunchSeq(resp.Bytes()), nil
 	}
 
-	return c.buildAPIError("send", resp)
+	return 0, c.buildAPIError("send", resp)
+}
+
+// parseLaunchSeq returns the `seq` of a /collect success body, or 0 for a body
+// without a readable one. Read apart from the warnings so a malformed seq does
+// not hide them, and like them it never errors: the upload already succeeded.
+func parseLaunchSeq(body []byte) int64 {
+	var parsed struct {
+		Seq int64 `json:"seq"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Seq < 0 {
+		return 0
+	}
+	return parsed.Seq
 }
 
 // parseCollectWarnings returns the reasons from the `warnings` list of a /collect
@@ -307,10 +370,10 @@ func (c *Client) UploadAttachment(ctx context.Context, data []byte, mimeType, fi
 //
 // The presign POST and the PUT share a generous, independent budget derived from
 // ctx, not the raw ctx itself: command.go wraps the whole ProcessTestResults call
-// in a single context.WithTimeout(ctx, opts.timeout) (default 30s, the --timeout
-// flag) meant for lightweight metadata POSTs, and that same budget is otherwise
+// in a single context.WithTimeout (the --timeout flag, else QF_TIMEOUT, else 120s)
+// meant for lightweight metadata POSTs, and that same budget is otherwise
 // shared with parsing, SendReport, this presign request AND the PUT — for
-// anything but a tiny file, 30s is easily exhausted by network transfer alone.
+// anything but a tiny file, it is easily exhausted by network transfer alone.
 // Deriving from ctx (rather than context.Background()) means a caller-supplied
 // deadline tighter than 5 minutes still wins, since context.WithTimeout takes the
 // earlier of the two deadlines.
@@ -338,6 +401,13 @@ func (c *Client) uploadBytes(ctx context.Context, body []byte, mimeType, filenam
 		return "", 0, c.buildAPIError("upload-url", resp)
 	}
 
+	// The URL must be https (or plain http to a loopback host), and redirects
+	// are not followed: the signed request and its bytes go only to the host
+	// the presign answer named (CLI-005).
+	if err := checkUploadURL(presign.UploadURL); err != nil {
+		return "", 0, &APIError{Op: "upload-put", Message: "invalid upload URL", Err: err}
+	}
+
 	// A bare resty.New() client, not c.resty: the PUT target is R2, not the
 	// Qualflare API, and must not carry the Authorization auth middleware that
 	// c.resty's request middleware attaches to every request — the presigned
@@ -347,7 +417,7 @@ func (c *Client) uploadBytes(ctx context.Context, body []byte, mimeType, filenam
 	// Assigned to a variable and closed explicitly (mirroring Client.Close's own
 	// c.resty.Close()) rather than chained inline — an ad-hoc client that is never
 	// closed leaks its connection pool on every upload.
-	putClient := resty.New()
+	putClient := resty.New().SetRedirectPolicy(resty.RedirectNoPolicy())
 	defer func() { _ = putClient.Close() }()
 
 	putResp, err := putClient.R().
@@ -356,6 +426,13 @@ func (c *Client) uploadBytes(ctx context.Context, body []byte, mimeType, filenam
 		SetBody(body).
 		Put(presign.UploadURL)
 	if err != nil {
+		// *url.Error's text carries the full presigned URL, signature
+		// included. Keep only its inner error (still a net.Error for a
+		// network failure or timeout, so the exit code stays 7).
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = fmt.Errorf("%s: %w", urlErr.Op, urlErr.Err)
+		}
 		return "", 0, &APIError{Op: "upload-put", Message: "failed to PUT bytes", Err: err}
 	}
 	if !putResp.IsStatusSuccess() {
@@ -363,6 +440,26 @@ func (c *Client) uploadBytes(ctx context.Context, body []byte, mimeType, filenam
 	}
 
 	return presign.StorageKey, size, nil
+}
+
+// checkUploadURL accepts an https URL, or a plain http one to a loopback host.
+// Its errors never quote the URL: the query is the signature.
+func checkUploadURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("cannot be parsed")
+	}
+	switch {
+	case u.Scheme == "https" && u.Host != "":
+		return nil
+	case u.Scheme == "http" && isLoopbackHost(u.Hostname()):
+		return nil
+	}
+	return fmt.Errorf("must be https, or http to a loopback host (got %s://%s)", u.Scheme, u.Hostname())
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
 }
 
 // newIdempotencyKey returns a random RFC 4122 v4 UUID string (≤255 chars, the
@@ -404,24 +501,77 @@ func (c *Client) Get(ctx context.Context, path string, params url.Values) (json.
 	}
 
 	if resp.IsStatusSuccess() {
-		return resp.Bytes(), nil
+		body := resp.Bytes()
+		if !json.Valid(body) {
+			return nil, notJSONError("get", resp)
+		}
+		return body, nil
 	}
 
 	return nil, c.buildAPIError("get", resp)
+}
+
+// notJSONQuoteRunes is how much of a body that is not JSON the error quotes,
+// and notJSONTypeRunes how much of its content type: enough to recognise a
+// captive portal or a proxy page, short enough for one line of stderr.
+const (
+	notJSONQuoteRunes = 120
+	notJSONTypeRunes  = 40
+)
+
+// notJSONError is the error for a 2xx answer that is empty or not valid JSON:
+// a captive portal, a proxy's login page or a body cut short. It names the
+// content type and quotes the start of the body on one line (CLI-015).
+func notJSONError(op string, resp *resty.Response) *APIError {
+	contentType := clipRunes(strings.TrimSpace(oneLine(resp.Header().Get("Content-Type"))), notJSONTypeRunes)
+	if contentType == "" {
+		contentType = "no content type"
+	}
+	quote := clipRunes(strings.TrimSpace(oneLine(string(resp.Bytes()))), notJSONQuoteRunes)
+	if quote == "" {
+		quote = "(empty body)"
+	}
+	return &APIError{
+		Op:         op,
+		Code:       CodeNotJSON,
+		StatusCode: resp.StatusCode(),
+		Message:    fmt.Sprintf("expected JSON but got %s: %s", contentType, quote),
+	}
+}
+
+// clipRunes cuts s to at most n runes, marking a cut with "...".
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "..."
 }
 
 // redactDebugLog strips the API token from a --debug log entry before resty
 // formats it. resty invokes this callback BEFORE the formatter, on a copy of
 // the headers, so the mutation takes effect without touching the request and
 // the credential never reaches stderr (OBS-06).
+//
+// It also hides the presign answer's uploadUrl: the signed URL is itself a
+// credential for the storage bucket (CLI-005).
 func redactDebugLog(dl *resty.DebugLog) {
-	if dl == nil || dl.Request == nil || dl.Request.Header == nil {
+	if dl == nil {
+		return
+	}
+	if dl.Response != nil {
+		dl.Response.Body = uploadURLField.ReplaceAllString(dl.Response.Body, `"uploadUrl":"***REDACTED***"`)
+	}
+	if dl.Request == nil || dl.Request.Header == nil {
 		return
 	}
 	if dl.Request.Header.Get(authHeader) != "" {
 		dl.Request.Header.Set(authHeader, bearerPrefix+"***REDACTED***")
 	}
 }
+
+// uploadURLField matches the uploadUrl member of a JSON body, value included.
+var uploadURLField = regexp.MustCompile(`"uploadUrl"\s*:\s*"[^"]*"`)
 
 // buildAPIError creates an APIError from a non-success response
 func (c *Client) buildAPIError(op string, resp *resty.Response) *APIError {
@@ -436,7 +586,11 @@ func (c *Client) buildAPIError(op string, resp *resty.Response) *APIError {
 		apiErr.RequestID = errResp.RequestID
 		apiErr.Message = resolveErrorMessage(errResp, resp.StatusCode())
 	} else {
-		apiErr.Message = fmt.Sprintf("API request failed with status %d", resp.StatusCode())
+		apiErr.Message = genericStatusMessage(resp.StatusCode())
+	}
+	apiErr.GenericMessage = apiErr.Message == genericStatusMessage(resp.StatusCode())
+	if apiErr.StatusCode == http.StatusUnauthorized && c.loginHint != nil {
+		apiErr.LoginHint = c.loginHint()
 	}
 
 	return apiErr
@@ -457,8 +611,13 @@ func resolveErrorMessage(errResp ErrorResponse, statusCode int) string {
 	case errResp.Error != "":
 		return errResp.Error
 	default:
-		return fmt.Sprintf("API request failed with status %d", statusCode)
+		return genericStatusMessage(statusCode)
 	}
+}
+
+// genericStatusMessage is the message used when the server sent none.
+func genericStatusMessage(statusCode int) string {
+	return fmt.Sprintf("API request failed with status %d", statusCode)
 }
 
 // APIError represents an API error
@@ -469,17 +628,37 @@ type APIError struct {
 	StatusCode int
 	RequestID  string
 	Err        error
+
+	// GenericMessage is true when the server sent no message, so Message is
+	// the "API request failed with status N" fallback.
+	GenericMessage bool
+	// LoginHint is the next step a 401 shows (WithLoginHint); empty means the
+	// generic one.
+	LoginHint string
 }
 
-// actionHint returns a short next-step for common auth/authz failures so the
-// error is fixable, not just descriptive (OBS-05).
+// actionHint returns a short next step for the failure so the error is
+// fixable, not just descriptive (OBS-05, CLI-003).
 func (e *APIError) actionHint() string {
-	switch e.StatusCode {
-	case http.StatusUnauthorized:
-		return " — run 'qf login <id>' to sign in again"
-	case http.StatusForbidden:
-		return " — the token lacks access to this project"
-	case http.StatusPaymentRequired:
+	switch {
+	case e.StatusCode == http.StatusUnauthorized:
+		if e.LoginHint != "" {
+			return " — " + e.LoginHint
+		}
+		return " — sign in again with 'qf login <identifier>'"
+	case e.StatusCode == http.StatusForbidden:
+		// A 403 has several causes (a token for another project, a role
+		// without the permission, a revoked membership). The server's own
+		// message says which; with none, stay neutral.
+		if e.GenericMessage {
+			return " — access denied for this token or project"
+		}
+		return ""
+	case e.StatusCode == http.StatusTooManyRequests:
+		return " — rate limited; wait a moment and retry"
+	case e.StatusCode >= 500:
+		return " — temporary server problem; retry later"
+	case e.StatusCode == http.StatusPaymentRequired:
 		// The server's message for these two refusals already says what to do
 		// (remove members, delete old runs, upgrade), so the generic hint would
 		// only dilute it. Every other 402, including one from an older server
@@ -499,6 +678,10 @@ func (e *APIError) Error() string {
 		suffix += fmt.Sprintf(" [request_id: %s]", e.RequestID)
 	}
 	if e.StatusCode > 0 {
+		// The fallback message already names the status.
+		if e.Message == genericStatusMessage(e.StatusCode) {
+			return fmt.Sprintf("%s: %s%s", e.Op, e.Message, suffix)
+		}
 		return fmt.Sprintf("%s: %s (status: %d)%s", e.Op, e.Message, e.StatusCode, suffix)
 	}
 	if e.Err != nil {
@@ -551,7 +734,12 @@ const (
 	ErrCodeEnvironmentNotFound = "environment.not_found"
 	ErrCodeMilestoneNotFound   = "milestone.not_found"
 	ErrCodeValidationFailed    = "common.validation_failed"
+	ErrCodeRateLimited         = "common.rate_limited"
 )
+
+// CodeNotJSON is the APIError code, set by the CLI rather than the server, for a
+// 2xx answer that is empty or not JSON. The CLI exits 7 for it.
+const CodeNotJSON = "response.not_json"
 
 // getUserFriendlyMessage returns a CLI-specific hint for a few known codes. It is
 // only used as a fallback when the server sent no message (see buildAPIError).
@@ -563,6 +751,8 @@ func getUserFriendlyMessage(code string) string {
 		return "Milestone not found. Please check the milestone sequence number or create it in Qualflare."
 	case ErrCodeValidationFailed:
 		return "Validation failed. Please check your request data."
+	case ErrCodeRateLimited:
+		return "Too many requests."
 	default:
 		return ""
 	}
