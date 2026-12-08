@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +27,8 @@ type stubConfig struct {
 	debug    bool
 	verbose  bool
 	retryMax int
+	maxDelay time.Duration // 0 means 2ms
+	timeout  time.Duration // 0 means 5s
 }
 
 func (c *stubConfig) GetAPIKey() string                   { return c.apiKey }
@@ -42,17 +46,27 @@ func (c *stubConfig) GetBranch() string                   { return "main" }
 func (c *stubConfig) GetCommit() string                   { return "abc123" }
 func (c *stubConfig) GetCommitMessage() string            { return "" }
 func (c *stubConfig) GetRetryConfig() (int, time.Duration, time.Duration) {
-	return c.retryMax, time.Millisecond, 2 * time.Millisecond
+	maxDelay := c.maxDelay
+	if maxDelay == 0 {
+		maxDelay = 2 * time.Millisecond
+	}
+	return c.retryMax, time.Millisecond, maxDelay
 }
-func (c *stubConfig) GetTimeout() time.Duration { return 5 * time.Second }
-func (c *stubConfig) IsVerbose() bool           { return c.verbose }
-func (c *stubConfig) IsQuiet() bool             { return false }
-func (c *stubConfig) IsDryRun() bool            { return false }
-func (c *stubConfig) IsDebug() bool             { return c.debug }
-func (c *stubConfig) IsNoCaptureOutput() bool   { return false }
-func (c *stubConfig) IsShard() bool             { return false }
-func (c *stubConfig) GetArtifactsDir() string   { return "" }
-func (c *stubConfig) Validate() error           { return nil }
+func (c *stubConfig) GetTimeout() time.Duration {
+	if c.timeout > 0 {
+		return c.timeout
+	}
+	return 5 * time.Second
+}
+func (c *stubConfig) IsVerbose() bool         { return c.verbose }
+func (c *stubConfig) IsQuiet() bool           { return false }
+func (c *stubConfig) IsDryRun() bool          { return false }
+func (c *stubConfig) IsDebug() bool           { return c.debug }
+func (c *stubConfig) IsNoCaptureOutput() bool { return false }
+func (c *stubConfig) IsShard() bool           { return false }
+func (c *stubConfig) GetArtifactsDir() string { return "" }
+func (c *stubConfig) AllowEmpty() bool        { return false }
+func (c *stubConfig) Validate() error         { return nil }
 
 func newTestClient(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
@@ -96,7 +110,7 @@ func TestSendReport_Success(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want nil", err)
 	}
 	if gotPath != apiBasePath+"/collect" {
@@ -113,13 +127,42 @@ func TestSendReport_Success(t *testing.T) {
 	}
 }
 
+// TestSendReport_ReturnsLaunchSeq: the launch number comes from the 201 body's
+// `seq`. A body without one is still a success, with seq 0.
+func TestSendReport_ReturnsLaunchSeq(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want int64
+	}{
+		{"seq in the body", `{"seq":42}`, 42},
+		{"no seq in the body", `{"warnings":[]}`, 0},
+		{"empty body", ``, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			got, err := c.SendReport(context.Background(), &domain.Launch{})
+			if err != nil {
+				t.Fatalf("SendReport() error = %v, want nil", err)
+			}
+			if got != tc.want {
+				t.Errorf("SendReport() seq = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSendReport_APIError(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"code":"auth.invalid_token","message":"token expired","request_id":"req-7"}`))
 	})
 
-	err := c.SendReport(context.Background(), &domain.Launch{})
+	_, err := c.SendReport(context.Background(), &domain.Launch{})
 	if err == nil {
 		t.Fatal("SendReport() = nil, want an error")
 	}
@@ -145,7 +188,7 @@ func TestSendReport_402CarriesCode(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":"billing.workspace_frozen","message":"m"}`))
 	})
 
-	err := c.SendReport(context.Background(), &domain.Launch{})
+	_, err := c.SendReport(context.Background(), &domain.Launch{})
 	var coded ports.CodedError
 	if !errors.As(err, &coded) {
 		t.Fatalf("error %v (%T) does not implement ports.CodedError", err, err)
@@ -175,7 +218,7 @@ func TestSendReport_TransportError(t *testing.T) {
 	c := NewHTTPClient(&stubConfig{endpoint: "http://127.0.0.1:1"})
 	defer c.Close()
 
-	err := c.SendReport(context.Background(), &domain.Launch{})
+	_, err := c.SendReport(context.Background(), &domain.Launch{})
 	if err == nil {
 		t.Fatal("SendReport() = nil, want a transport error")
 	}
@@ -204,7 +247,7 @@ func TestSendReport_DoesNotFollowRedirects(t *testing.T) {
 		http.Redirect(w, r, elsewhere.URL+"/steal", http.StatusTemporaryRedirect)
 	})
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err == nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err == nil {
 		t.Error("SendReport() = nil; a redirect must not be followed silently")
 	}
 	if elsewhereHit {
@@ -230,7 +273,7 @@ func TestSendReport_RetriesTransientStatus(t *testing.T) {
 	c := NewHTTPClient(&stubConfig{endpoint: srv.URL, retryMax: 2})
 	defer c.Close()
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want the retry to succeed", err)
 	}
 	if attempts < 2 {
@@ -261,6 +304,36 @@ func TestGet_SuccessWithParams(t *testing.T) {
 	if gotQuery.Get("limit") != "10" {
 		t.Errorf("query limit = %q, want %q", gotQuery.Get("limit"), "10")
 	}
+}
+
+// The caller's context owns the deadline (CLI-001): the client has no timeout of
+// its own, so a config timeout shorter than the request takes cannot cut it off.
+// Every caller passes a context with a deadline (fetchAndPrint, runCollect,
+// uploadBytes), and that deadline is the one that governs.
+func TestClient_NoClientLevelTimeoutCapsContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := NewHTTPClient(&stubConfig{endpoint: srv.URL, apiKey: "qfp_secret", timeout: 50 * time.Millisecond})
+	t.Cleanup(c.Close)
+
+	t.Run("context with a longer deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if _, err := c.Get(ctx, "/api/v1/suites", nil); err != nil {
+			t.Fatalf("Get() = %v, want nil: the 2s context deadline, not the 50ms config timeout, governs", err)
+		}
+	})
+
+	// resty applies a client-level timeout only to a context without a deadline,
+	// so this case is the one that shows no such timeout is set.
+	t.Run("context without a deadline", func(t *testing.T) {
+		if _, err := c.Get(context.Background(), "/api/v1/suites", nil); err != nil {
+			t.Fatalf("Get() = %v, want nil: the client must not add the 50ms config timeout", err)
+		}
+	})
 }
 
 func TestGet_APIErrorWithoutJSONBody(t *testing.T) {
@@ -326,12 +399,12 @@ func TestAPIError_Error(t *testing.T) {
 		{
 			"status and request id",
 			&APIError{Op: "send", Message: "nope", StatusCode: 401, RequestID: "req-1"},
-			[]string{"send: nope", "status: 401", "run 'qf login <id>' to sign in again", "request_id: req-1"},
+			[]string{"send: nope", "status: 401", "sign in again with 'qf login <identifier>'", "request_id: req-1"},
 		},
 		{
-			"forbidden hint",
-			&APIError{Op: "get", Message: "denied", StatusCode: 403},
-			[]string{"get: denied", "lacks access"},
+			"forbidden hint when the server sent no message",
+			&APIError{Op: "get", Message: "API request failed with status 403", StatusCode: 403, GenericMessage: true},
+			[]string{"get: API request failed with status 403", "access denied for this token or project"},
 		},
 		{
 			"payment hint",
@@ -414,5 +487,166 @@ func TestAPIError_Unwrap(t *testing.T) {
 	}
 	if got := (&APIError{}).Unwrap(); got != nil {
 		t.Errorf("Unwrap() with no cause = %v, want nil", got)
+	}
+}
+
+// TestClient_RetryAfterCap (CLI-002): a Retry-After longer than the client's
+// maximum retry delay fails fast with one request instead of sleeping; a short,
+// missing or unreadable one keeps the normal retries.
+func TestClient_RetryAfterCap(t *testing.T) {
+	cases := []struct {
+		name       string
+		retryAfter string
+		wantCalls  int
+	}{
+		{"seconds above the cap", "1", 1},
+		{"zero seconds", "0", 4},
+		{"no header", "", 4},
+		{"HTTP date an hour ahead", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat), 1},
+		{"unreadable", "banana", 4},
+		{"too large to hold", "99999999999", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			defer srv.Close()
+			c := NewHTTPClient(&stubConfig{endpoint: srv.URL, retryMax: 3, maxDelay: 200 * time.Millisecond})
+			defer c.Close()
+
+			start := time.Now()
+			_, err := c.Get(context.Background(), "/api/v1/suites", nil)
+			elapsed := time.Since(start)
+
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests {
+				t.Fatalf("Get() error = %v, want a 429 APIError (exit 7)", err)
+			}
+			if got := int(calls.Load()); got != tc.wantCalls {
+				t.Errorf("requests = %d, want %d", got, tc.wantCalls)
+			}
+			if tc.wantCalls == 1 && elapsed >= 500*time.Millisecond {
+				t.Errorf("took %v, want a fail-fast answer under 500ms", elapsed)
+			}
+		})
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		in     string
+		want   time.Duration
+		wantOK bool
+	}{
+		{"", 0, false},
+		{"banana", 0, false},
+		{"-5", 0, false},
+		{" 2 ", 2 * time.Second, true},
+		{"99999999999", math.MaxInt64, true},
+		{"999999999999999999999999", math.MaxInt64, true},
+		{now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second, true},
+		{now.Add(-time.Hour).Format(http.TimeFormat), 0, true},
+	}
+	for _, tc := range cases {
+		got, ok := parseRetryAfter(tc.in, now)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("parseRetryAfter(%q) = %v, %v; want %v, %v", tc.in, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+// getNotJSON answers every GET with a 200 carrying contentType and body, and
+// returns what Get gives back.
+func getNotJSON(t *testing.T, contentType, body string) (json.RawMessage, error) {
+	t.Helper()
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(body))
+	})
+	return c.Get(context.Background(), "/api/v1/suites", nil)
+}
+
+// wantNotJSON asserts err is the APIError a 2xx answer that is not JSON gives:
+// code response.not_json, status 200, op get (CLI-015).
+func wantNotJSON(t *testing.T, raw json.RawMessage, err error) *APIError {
+	t.Helper()
+	if raw != nil {
+		t.Errorf("Get() returned a %d-byte body, want nil", len(raw))
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("Get() error = %v, want an *APIError", err)
+	}
+	if apiErr.Code != CodeNotJSON || apiErr.StatusCode != http.StatusOK || apiErr.Op != "get" {
+		t.Errorf("APIError = {Op:%q Code:%q StatusCode:%d}, want {get %s 200}",
+			apiErr.Op, apiErr.Code, apiErr.StatusCode, CodeNotJSON)
+	}
+	return apiErr
+}
+
+// A captive portal answers 200 with an HTML page. It is an error that names
+// what came back, not data printed as if it were the API's answer (CLI-015).
+func TestGet_HTMLBodyIsError(t *testing.T) {
+	raw, err := getNotJSON(t, "text/html", "<html>captive portal</html>")
+	apiErr := wantNotJSON(t, raw, err)
+	for _, want := range []string{"expected JSON", "text/html", "captive portal"} {
+		if !strings.Contains(apiErr.Message, want) {
+			t.Errorf("Message = %q, want it to contain %q", apiErr.Message, want)
+		}
+	}
+}
+
+func TestGet_EmptyBodyIsError(t *testing.T) {
+	raw, err := getNotJSON(t, "", "")
+	apiErr := wantNotJSON(t, raw, err)
+	if !strings.Contains(apiErr.Message, "expected JSON") {
+		t.Errorf("Message = %q, want it to contain %q", apiErr.Message, "expected JSON")
+	}
+}
+
+func TestGet_TruncatedJSONIsError(t *testing.T) {
+	raw, err := getNotJSON(t, "application/json", `{"items":[`)
+	apiErr := wantNotJSON(t, raw, err)
+	if !strings.Contains(apiErr.Message, "application/json") {
+		t.Errorf("Message = %q, want it to name the content type", apiErr.Message)
+	}
+}
+
+func TestGet_ValidJSONUnchanged(t *testing.T) {
+	raw, err := getNotJSON(t, "application/json", `{"items":[]}`)
+	if err != nil {
+		t.Fatalf("Get() = %v, want nil", err)
+	}
+	if string(raw) != `{"items":[]}` {
+		t.Errorf("Get() body = %q, want the raw body", raw)
+	}
+}
+
+// The body quoted in the message is one line and clipped, so a large page
+// cannot flood stderr or forge a line of its own.
+func TestGet_NotJSONMessageIsOneLineAndClipped(t *testing.T) {
+	body := strings.Repeat("<p>portal\nline</p>\r\n", 10*1024/20)
+	raw, err := getNotJSON(t, "text/plain", body)
+	apiErr := wantNotJSON(t, raw, err)
+	for _, msg := range []string{apiErr.Message, apiErr.Error()} {
+		if len(msg) > 200 {
+			t.Errorf("message is %d bytes, want <= 200: %q", len(msg), msg)
+		}
+		if strings.ContainsAny(msg, "\r\n") {
+			t.Errorf("message spans lines: %q", msg)
+		}
+	}
+	if !strings.Contains(apiErr.Message, "portal") {
+		t.Errorf("Message = %q, want the start of the body", apiErr.Message)
 	}
 }

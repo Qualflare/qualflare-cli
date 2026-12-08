@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"qualflare-cli/internal/config"
 )
 
 // writeReport drops a minimal qualflare-json report carrying the given runId
@@ -50,7 +52,7 @@ func TestSelectCurrentRun_OneRunIsUploadedWhole(t *testing.T) {
 	}
 	// Three shards of one run is the normal, supported case — the whole reason
 	// collect accepts a directory.
-	got := selectCurrentRun(files, false, io.Discard)
+	got := selectCurrentRun(files, false, config.MaxFileSize, io.Discard)
 	if len(got) != 3 {
 		t.Fatalf("all three shards must upload, got %v", bases(got))
 	}
@@ -68,7 +70,7 @@ func TestSelectCurrentRun_KeepsTheNewestRunAndDropsTheStaleOne(t *testing.T) {
 	}
 	var warn bytes.Buffer
 
-	got := selectCurrentRun(files, false, &warn)
+	got := selectCurrentRun(files, false, config.MaxFileSize, &warn)
 
 	want := []string{"new-a.json", "new-b.json"}
 	if strings.Join(bases(got), ",") != strings.Join(want, ",") {
@@ -90,7 +92,7 @@ func TestSelectCurrentRun_AllowMixedUploadsEverything(t *testing.T) {
 	}
 	var warn bytes.Buffer
 
-	got := selectCurrentRun(files, true, &warn)
+	got := selectCurrentRun(files, true, config.MaxFileSize, &warn)
 
 	if len(got) != 2 {
 		t.Fatalf("--allow-mixed-runs must merge both runs, got %v", bases(got))
@@ -111,7 +113,7 @@ func TestSelectCurrentRun_ReportsWithoutRunIDAllUpload(t *testing.T) {
 		writeReport(t, dir, "b.json", "", "2026-09-04T09:00:00Z"),
 		writeReport(t, dir, "c.json", "", ""),
 	}
-	if got := selectCurrentRun(files, false, io.Discard); len(got) != 3 {
+	if got := selectCurrentRun(files, false, config.MaxFileSize, io.Discard); len(got) != 3 {
 		t.Fatalf("pre-runId reports must not be narrowed, got %v", bases(got))
 	}
 }
@@ -126,7 +128,7 @@ func TestSelectCurrentRun_UnattributableFilesRideAlong(t *testing.T) {
 		writeReport(t, dir, "new.json", "run-1", "2026-09-04T10:00:00Z"),
 		writeReport(t, dir, "old-reporter.json", "", "2026-09-04T10:00:00Z"),
 	}
-	got := bases(selectCurrentRun(files, false, io.Discard))
+	got := bases(selectCurrentRun(files, false, config.MaxFileSize, io.Discard))
 	want := []string{"new.json", "old-reporter.json"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("got %v, want %v", got, want)
@@ -142,9 +144,9 @@ func TestSelectCurrentRun_IsDeterministicWhenTimestampsTie(t *testing.T) {
 		writeReport(t, dir, "a.json", "run-a", "2026-09-04T10:00:00Z"),
 		writeReport(t, dir, "b.json", "run-b", "2026-09-04T10:00:00Z"),
 	}
-	first := strings.Join(bases(selectCurrentRun(files, false, io.Discard)), ",")
+	first := strings.Join(bases(selectCurrentRun(files, false, config.MaxFileSize, io.Discard)), ",")
 	for i := 0; i < 20; i++ {
-		if got := strings.Join(bases(selectCurrentRun(files, false, io.Discard)), ","); got != first {
+		if got := strings.Join(bases(selectCurrentRun(files, false, config.MaxFileSize, io.Discard)), ","); got != first {
 			t.Fatalf("selection differed between calls: %q then %q", first, got)
 		}
 	}
@@ -161,7 +163,7 @@ func TestSelectCurrentRun_FallsBackToMtimeWhenTimestampIsUnusable(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	got := bases(selectCurrentRun([]string{stale, fresh}, false, io.Discard))
+	got := bases(selectCurrentRun([]string{stale, fresh}, false, config.MaxFileSize, io.Discard))
 	if len(got) != 1 || got[0] != "fresh.json" {
 		t.Errorf("with no parseable timestamps the newer FILE should win; got %v", got)
 	}
@@ -175,11 +177,51 @@ func TestReadRunMeta_UnreadableOrMalformedYieldsZeroValues(t *testing.T) {
 	}
 	// A malformed report is the parser's problem to report, with a message about
 	// parsing. Surfacing it here as a run-identity failure would be misleading.
-	if m := readRunMeta(bad); m.runID != "" || !m.timestamp.IsZero() {
+	if m := readRunMeta(bad, config.MaxFileSize); m.runID != "" || !m.timestamp.IsZero() {
 		t.Errorf("malformed report should yield no run identity, got %+v", m)
 	}
-	if m := readRunMeta(filepath.Join(dir, "nope.json")); m.runID != "" {
+	if m := readRunMeta(filepath.Join(dir, "nope.json"), config.MaxFileSize); m.runID != "" {
 		t.Errorf("missing file should yield no runId, got %q", m.runID)
+	}
+}
+
+// The probe reads a file whole, so it must not run on a file the parser will
+// refuse as too large, nor on a report that cannot carry a runId (CLI-018). A
+// skipped file still keeps its mtime: selectCurrentRun orders by it.
+func TestReadRunMeta_SkipsOversizedAndNonJSON(t *testing.T) {
+	reads := 0
+	orig := readFileFn
+	t.Cleanup(func() { readFileFn = orig })
+	readFileFn = func(name string) ([]byte, error) {
+		reads++
+		return orig(name)
+	}
+
+	dir := t.TempDir()
+	// Both carry a runId: only skipping the read keeps it out of the result.
+	xml := writeReport(t, dir, "report.xml", "run-1", "2026-09-04T10:00:00Z")
+	big := writeReport(t, dir, "report.json", "run-1", "2026-09-04T10:00:00Z")
+	for _, path := range []string{xml, big} {
+		m := readRunMeta(path, 10)
+		if m.runID != "" {
+			t.Errorf("%s: runID = %q, want none", filepath.Base(path), m.runID)
+		}
+		if m.modTime.IsZero() {
+			t.Errorf("%s: modTime is zero, want the file's mtime", filepath.Base(path))
+		}
+	}
+	if reads != 0 {
+		t.Errorf("read %d file(s), want 0", reads)
+	}
+
+	// The extension is compared without regard to case, and a file within the
+	// cap is still probed.
+	upper := writeReport(t, dir, "REPORT.JSON", "run-2", "2026-09-04T10:00:00Z")
+	if m := readRunMeta(upper, 1<<20); m.runID != "run-2" {
+		t.Errorf("REPORT.JSON: runID = %q, want run-2", m.runID)
+	}
+	if reads != 1 {
+		t.Errorf("read %d file(s), want 1", reads)
 	}
 }
 
@@ -196,7 +238,7 @@ func TestSelectCurrentRun_PreservesCallerOrderForShardNumbering(t *testing.T) {
 	shard1 := writeReport(t, dir, "a-shard-1.json", "run-1", "2026-09-04T10:00:01Z")
 	stale := writeReport(t, dir, "m-stale.json", "run-0", "2026-09-04T09:00:00Z")
 
-	got := selectCurrentRun([]string{shard0, shard1, stale}, false, io.Discard)
+	got := selectCurrentRun([]string{shard0, shard1, stale}, false, config.MaxFileSize, io.Discard)
 
 	want := []string{shard0, shard1}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {

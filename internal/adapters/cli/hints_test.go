@@ -65,3 +65,33 @@ func TestRootHelpDescribesBrowserLogin(t *testing.T) {
 		t.Errorf("root help still shows the token argument:\n%s", long)
 	}
 }
+
+// TestFetchAndPrint_NoTokenMessage (CLI-003): with no token the read commands
+// name both ways to supply one, and never show a token as an argument.
+func TestFetchAndPrint_NoTokenMessage(t *testing.T) {
+	c, _ := newCLIForLoginTest(t)
+	err := c.fetchAndPrint("/api/v1/suites", nil)
+	if err == nil {
+		t.Fatal("fetchAndPrint() = nil, want a no-token error")
+	}
+	msg := err.Error()
+	for _, want := range []string{"QF_TOKEN", "qf login <identifier>"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q does not contain %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "<identifier> <token>") {
+		t.Errorf("error %q shows the token as an argument", msg)
+	}
+}
+
+func TestLoginHint(t *testing.T) {
+	c, _ := newCLIForLoginTest(t)
+	if got := c.LoginHint(); got != "" {
+		t.Errorf("LoginHint() with no identifier = %q, want \"\" (the client's generic hint)", got)
+	}
+	c.activeID = "myapp"
+	if got, want := c.LoginHint(), "run 'qf login myapp' to sign in again"; got != want {
+		t.Errorf("LoginHint() = %q, want %q", got, want)
+	}
+}

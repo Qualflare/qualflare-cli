@@ -74,7 +74,7 @@ func TestClient_UnauthorizedRetryOnce(t *testing.T) {
 
 	// A POST with a body: the retry must send the same body again.
 	launch := &domain.Launch{Framework: "nightly run"}
-	if err := c.SendReport(t.Context(), launch); err != nil {
+	if _, err := c.SendReport(t.Context(), launch); err != nil {
 		t.Fatalf("SendReport: %v", err)
 	}
 	if got := r.calls.Load(); got != 1 {
@@ -130,7 +130,7 @@ func TestClient_UnauthorizedNoTokenMeansNoRetry(t *testing.T) {
 	r := &retryRecorder{}
 	c := newGatedClient(t, g, r, false)
 
-	err := c.SendReport(t.Context(), &domain.Launch{})
+	_, err := c.SendReport(t.Context(), &domain.Launch{})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("err = %v, want a 401 APIError", err)
@@ -253,7 +253,7 @@ func TestClient_UnauthorizedRetryDebugRedacted(t *testing.T) {
 	log := &captureLogger{}
 	c.resty.SetLogger(log)
 
-	if err := c.SendReport(t.Context(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(t.Context(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport: %v", err)
 	}
 	out := log.buf.String()

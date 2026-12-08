@@ -24,8 +24,14 @@ type callbackResult struct {
 	err  error
 }
 
+// errStateMismatch marks a callback whose state is not this sign-in's. It gets
+// a 400 tab but never ends the wait: anyone who can reach the port can send one,
+// and only the real redirect knows the state.
+var errStateMismatch = errors.New("sign-in refused: the callback's state does not match this sign-in")
+
 // loopback is the RFC 8252 redirect listener: one http.Server on 127.0.0.1 with
-// an OS-assigned port. Only /callback answers; the first callback ends the wait.
+// an OS-assigned port. Only /callback answers; the first callback carrying this
+// sign-in's state ends the wait.
 type loopback struct {
 	srv         *http.Server
 	addr        net.Addr
@@ -51,6 +57,9 @@ func startLoopback(ctx context.Context, state, issuer string) (*loopback, error)
 		}
 		code, err := checkCallback(r.URL.Query(), state, issuer)
 		writeTab(w, err)
+		if errors.Is(err, errStateMismatch) {
+			return // not this sign-in's callback; keep waiting for the real one
+		}
 		select {
 		case lb.results <- callbackResult{code: code, err: err}:
 		default: // a result is already waiting; later callbacks change nothing
@@ -73,12 +82,13 @@ func (l *loopback) shutdown() {
 	}
 }
 
-// checkCallback validates the redirect's parameters and returns the code. The
-// state must match and iss must equal the issuer (RFC 9207; the server always
-// sends it), so a callback from another sign-in or another server is refused.
+// checkCallback validates the redirect's parameters and returns the code. A
+// wrong state returns errStateMismatch, which the handler ignores. With the
+// right state, iss must equal the issuer (RFC 9207; the server always sends it):
+// the callback is this sign-in's, so a mismatch is a mix-up and ends the wait.
 func checkCallback(q url.Values, state, issuer string) (string, error) {
 	if q.Get("state") != state {
-		return "", errors.New("sign-in refused: the callback's state does not match this sign-in")
+		return "", errStateMismatch
 	}
 	if q.Get("iss") != issuer {
 		return "", fmt.Errorf("sign-in refused: the callback's issuer %q is not %q", clip(q.Get("iss")), issuer)

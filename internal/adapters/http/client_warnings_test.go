@@ -74,7 +74,7 @@ func TestSendReport_PrintsTheServersWarnings(t *testing.T) {
 	c, buf := collectClient(t, http.StatusOK,
 		`{"seq":7,"warnings":[{"path":"attachments","reason":"`+reason+`"}]}`)
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want nil", err)
 	}
 	if want := "warning: " + reason + "\n"; buf.String() != want {
@@ -84,7 +84,7 @@ func TestSendReport_PrintsTheServersWarnings(t *testing.T) {
 
 func TestSendReport_SuccessWithoutWarningsPrintsNothing(t *testing.T) {
 	c, buf := collectClient(t, http.StatusOK, `{"seq":7}`)
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want nil", err)
 	}
 	if buf.Len() != 0 {
@@ -95,7 +95,7 @@ func TestSendReport_SuccessWithoutWarningsPrintsNothing(t *testing.T) {
 func TestSendReport_SuccessWithEmptyBodyIsStillSuccess(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusNoContent} {
 		c, buf := collectClient(t, status, "")
-		if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+		if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 			t.Fatalf("status %d: SendReport() = %v, want nil", status, err)
 		}
 		if buf.Len() != 0 {
@@ -106,7 +106,7 @@ func TestSendReport_SuccessWithEmptyBodyIsStillSuccess(t *testing.T) {
 
 func TestSendReport_SuccessWithUnreadableBodyIsStillSuccess(t *testing.T) {
 	c, buf := collectClient(t, http.StatusOK, "not json")
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want nil", err)
 	}
 	if buf.Len() != 0 {

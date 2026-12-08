@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -119,5 +120,106 @@ func TestWithFileLock_CreatesParentDir(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("parent dir mode = %04o, want 0700", info.Mode().Perm())
+	}
+}
+
+// holdLock takes the lock on path in a goroutine and keeps it until the
+// returned release func is called (also on cleanup).
+func holdLock(t *testing.T, path string) (release func()) {
+	t.Helper()
+	held := make(chan struct{})
+	done := make(chan struct{})
+	finished := make(chan error, 1)
+	go func() {
+		finished <- WithFileLock(path, func() error {
+			close(held)
+			<-done
+			return nil
+		})
+	}()
+	<-held
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			close(done)
+			if err := <-finished; err != nil {
+				t.Errorf("holder: %v", err)
+			}
+		})
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func setLockWait(t *testing.T, d time.Duration) {
+	t.Helper()
+	orig := LockWait
+	t.Cleanup(func() { LockWait = orig })
+	LockWait = d
+}
+
+func TestWithFileLockContext_TimesOutWhenHeld(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qualflare", "config.toml")
+	holdLock(t, path)
+	setLockWait(t, 150*time.Millisecond)
+
+	ran := false
+	start := time.Now()
+	err := WithFileLockContext(t.Context(), path, func() error { ran = true; return nil })
+	if !errors.Is(err, ErrLockTimeout) {
+		t.Fatalf("err = %v, want ErrLockTimeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("returned after %s, want within 1s", elapsed)
+	}
+	if ran {
+		t.Error("fn ran without the lock")
+	}
+}
+
+func TestWithFileLockContext_CancelledContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qualflare", "config.toml")
+	holdLock(t, path)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	ran := false
+	start := time.Now()
+	err := WithFileLockContext(ctx, path, func() error { ran = true; return nil })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("returned after %s, want promptly after the cancel", elapsed)
+	}
+	if ran {
+		t.Error("fn ran without the lock")
+	}
+
+	// Already cancelled: no attempt, even on a free lock.
+	free := filepath.Join(t.TempDir(), "free.toml")
+	if err := WithFileLockContext(ctx, free, func() error { ran = true; return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("free lock, cancelled ctx: err = %v, want context.Canceled", err)
+	}
+	if ran {
+		t.Error("fn ran under a cancelled context")
+	}
+}
+
+func TestWithFileLock_AcquiresAfterRelease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "qualflare", "config.toml")
+	release := holdLock(t, path)
+	time.AfterFunc(100*time.Millisecond, release)
+
+	ran := false
+	start := time.Now()
+	if err := WithFileLock(path, func() error { ran = true; return nil }); err != nil {
+		t.Fatalf("WithFileLock: %v", err)
+	}
+	if !ran {
+		t.Fatal("fn did not run")
+	}
+	if elapsed := time.Since(start); elapsed < 50*time.Millisecond {
+		t.Errorf("acquired after %s, before the holder released", elapsed)
 	}
 }

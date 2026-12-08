@@ -39,6 +39,9 @@ func blobAttachment(name, mime string, decoded int, fill byte) domain.Attachment
 // image upload failing — the only way an image is still inline by the time the
 // body limit is enforced.
 func bodyLimitService(suite *domain.Suite) (*ReportService, *videoStubSender, *strings.Builder) {
+	// As every real parser does at the end of Parse; a suite counting 0 tests
+	// would be refused as an empty report before the body limit is reached.
+	suite.RecomputeCounts()
 	parser := &stubParser{framework: domain.FrameworkJUnit, suite: suite}
 	fac := &stubFactory{parsers: map[domain.Framework]ports.Parser{domain.FrameworkJUnit: parser}}
 	sender := &videoStubSender{attachmentErr: errors.New("presign: 500")}
@@ -79,7 +82,7 @@ func TestBodyLimit_DropsLargestNonImagesFirst(t *testing.T) {
 
 	svc, sender, warn := bodyLimitService(suite)
 	f := writeFile(t, t.TempDir(), "r.xml", "<x/>")
-	if err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
+	if _, err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
 		t.Fatalf("ProcessTestResults() = %v", err)
 	}
 	if sender.sent != 1 || sender.last == nil {
@@ -164,7 +167,7 @@ func TestBodyLimit_ResultsAloneTooLarge(t *testing.T) {
 
 	svc, sender, _ := bodyLimitService(suite)
 	f := writeFile(t, t.TempDir(), "r.xml", "<x/>")
-	err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit)
+	_, err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit)
 	if err == nil {
 		t.Fatal("ProcessTestResults() = nil, want an error before sending")
 	}
@@ -191,7 +194,7 @@ func TestBodyLimit_NotAppliedUnderDryRun(t *testing.T) {
 	svc.config = cfg
 	f := writeFile(t, t.TempDir(), "r.xml", "<x/>")
 
-	if err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
+	if _, err := svc.ProcessTestResults(context.Background(), []string{f}, domain.FrameworkJUnit); err != nil {
 		t.Fatalf("ProcessTestResults() = %v", err)
 	}
 	if sender.sent != 0 {

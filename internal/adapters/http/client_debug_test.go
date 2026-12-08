@@ -51,7 +51,7 @@ func TestClient_DebugOutputOmitsTheToken(t *testing.T) {
 	log := &captureLogger{}
 	c.resty.SetLogger(log)
 
-	if err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
+	if _, err := c.SendReport(context.Background(), &domain.Launch{}); err != nil {
 		t.Fatalf("SendReport() = %v, want nil", err)
 	}
 	if gotAuth != "Bearer "+token {
@@ -63,5 +63,35 @@ func TestClient_DebugOutputOmitsTheToken(t *testing.T) {
 	}
 	if strings.Contains(out, token) {
 		t.Errorf("debug output contains the token:\n%s", out)
+	}
+}
+
+// TestDebugLog_RedactsUploadURL: the presign answer's uploadUrl is a bearer
+// credential for the storage bucket, so --debug must not print it.
+func TestDebugLog_RedactsUploadURL(t *testing.T) {
+	putServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(putServer.Close)
+	signed := putServer.URL + "/put?X-Signature=SECRET"
+	presign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"uploadUrl":"` + signed + `","storageKey":"k"}`))
+	}))
+	t.Cleanup(presign.Close)
+	c := NewHTTPClient(&stubConfig{endpoint: presign.URL, apiKey: "test-token", debug: true})
+	t.Cleanup(c.Close)
+	log := &captureLogger{}
+	c.resty.SetLogger(log)
+
+	if _, _, err := c.UploadAttachment(context.Background(), []byte("x"), "image/png", "a.png"); err != nil {
+		t.Fatalf("UploadAttachment() = %v, want nil", err)
+	}
+	out := log.buf.String()
+	if !strings.Contains(out, `"uploadUrl":"***REDACTED***"`) {
+		t.Errorf("debug output has no redacted uploadUrl; got:\n%s", out)
+	}
+	if strings.Contains(out, "SECRET") || strings.Contains(out, "X-Signature") {
+		t.Errorf("debug output contains the signed URL:\n%s", out)
 	}
 }

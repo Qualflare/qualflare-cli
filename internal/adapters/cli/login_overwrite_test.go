@@ -33,7 +33,6 @@ func withPipedStdin(t *testing.T, content string) {
 // SEC-01: a token piped on stdin must work, so CI never has to put it on the command
 // line where it leaks to the process list and shell history.
 func TestResolveLoginToken_FromPipedStdin(t *testing.T) {
-	t.Setenv("QF_TOKEN", "") // ensure the env branch does not short-circuit
 	withPipedStdin(t, "qf_piped_token\n")
 
 	tok, err := resolveLoginToken([]string{"myapp"})
@@ -45,7 +44,7 @@ func TestResolveLoginToken_FromPipedStdin(t *testing.T) {
 	}
 }
 
-// An explicit argv token still wins over a piped one — precedence is argv, env, tty, pipe.
+// An explicit argv token still wins over a piped one — precedence is argv, tty, pipe.
 func TestResolveLoginToken_ArgBeatsStdin(t *testing.T) {
 	t.Setenv("QF_TOKEN", "")
 	withPipedStdin(t, "from_pipe\n")

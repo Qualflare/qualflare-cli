@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
 )
 
 // loginWithBrowser runs Login in loopback mode; the browser stub hands the
@@ -65,26 +68,53 @@ func TestLogin_LoopbackSuccess(t *testing.T) {
 	}
 }
 
-func TestLogin_StateMismatchRefused(t *testing.T) {
+// A callback with the wrong state is someone else's (or a forger's): it gets a
+// 400 and the wait goes on, so it cannot end the real user's sign-in.
+func TestLogin_StateMismatchIgnoredThenRealCallbackSucceeds(t *testing.T) {
 	f := newFakeAS(t)
+	var status int
 	var body string
-	_, _, err := loginWithBrowser(t, f, 10*time.Second, func(authURL string) {
+	cred, _, err := loginWithBrowser(t, f, 10*time.Second, func(authURL string) {
 		q := f.authorize(authURL, "code-1")
-		_, body = browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
-			"code": "code-1", "state": "not-the-state", "iss": f.srv.URL,
+		status, body = browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
+			"code": "forged-code", "state": "not-the-state", "iss": f.srv.URL,
+		}))
+		browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
+			"code": "code-1", "state": q.Get("state"), "iss": f.srv.URL,
 		}))
 	})
-	if err == nil || !strings.Contains(err.Error(), "state") {
-		t.Fatalf("Login = %v, want a state mismatch error", err)
+	if err != nil {
+		t.Fatalf("Login: %v; want success after a wrong-state callback", err)
 	}
-	if errors.Is(err, ErrTimeout) {
-		t.Fatalf("Login = %v, want an immediate refusal, not a timeout", err)
+	if cred.AccessToken != "at-secret" {
+		t.Fatalf("AccessToken = %q, want the issued token", cred.AccessToken)
+	}
+	if status != 400 {
+		t.Errorf("wrong-state callback status = %d, want 400", status)
 	}
 	if body == "" || strings.Contains(body, "You can close this tab") {
-		t.Errorf("tab body = %q, want a short failure text", body)
+		t.Errorf("wrong-state tab body = %q, want a short failure text", body)
+	}
+	if n := f.exchanges.Load(); n != 1 {
+		t.Errorf("exchanges = %d, want 1 (only the real callback is exchanged)", n)
+	}
+}
+
+func TestLogin_StateMismatchOnlyTimesOut(t *testing.T) {
+	f := newFakeAS(t)
+	_, _, err := loginWithBrowser(t, f, 300*time.Millisecond, func(authURL string) {
+		q := f.authorize(authURL, "code-1")
+		for range 3 {
+			browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
+				"code": "forged-code", "state": "not-the-state", "iss": f.srv.URL,
+			}))
+		}
+	})
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("Login = %v, want ErrTimeout (wrong-state callbacks never end the wait)", err)
 	}
 	if n := f.exchanges.Load(); n != 0 {
-		t.Errorf("exchanges = %d, want 0 (no exchange on a state mismatch)", n)
+		t.Errorf("exchanges = %d, want 0", n)
 	}
 }
 
@@ -317,5 +347,102 @@ func TestLogin_SSHHintFirst(t *testing.T) {
 				t.Errorf("out = %q, want no SSH hint", out)
 			}
 		})
+	}
+}
+
+// The same vector pins api-service's oauth.VerificationCode: if either side
+// changes the derivation, both tests fail.
+func TestVerificationCode_Vector(t *testing.T) {
+	if got := VerificationCode("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"); got != "0D29-9B1E" {
+		t.Fatalf("VerificationCode = %q, want 0D29-9B1E", got)
+	}
+}
+
+// The paste-code flow prints the code the approval page shows, derived from the
+// printed URL's S256 code_challenge (never the verifier), before the prompt.
+func TestCodeFromUser_PrintsVerificationCode(t *testing.T) {
+	f := newFakeAS(t)
+	md := f.metadata()
+	cfg := &oauth2.Config{ClientID: ClientID, Endpoint: oauth2.Endpoint{AuthURL: md.AuthorizationEndpoint, TokenURL: md.TokenEndpoint}}
+	verifier := oauth2.GenerateVerifier()
+	var out bytes.Buffer
+	var beforePrompt string
+	code, err := codeFromUser(t.Context(), cfg, md, "state-1", verifier, LoginOptions{
+		NoBrowser: true,
+		Prompt: func(string) (string, error) {
+			beforePrompt = out.String()
+			return "code-5", nil
+		},
+	}, &out, 10*time.Second)
+	if err != nil || code != "code-5" {
+		t.Fatalf("codeFromUser = %q, %v; want code-5", code, err)
+	}
+
+	authURL := authURLPattern.FindString(beforePrompt)
+	if authURL == "" {
+		t.Fatalf("authorize URL not printed before the prompt; out = %q", beforePrompt)
+	}
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatalf("parse the printed URL: %v", err)
+	}
+	challenge := u.Query().Get("code_challenge")
+	if challenge == "" || challenge != oauth2.S256ChallengeFromVerifier(verifier) || u.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("printed URL %q has no S256 code_challenge for the verifier", authURL)
+	}
+	want := "Verification code: " + VerificationCode(challenge) + "\n" +
+		"Check that the approval page shows the same code before you approve.\n"
+	at := strings.Index(beforePrompt, want)
+	if at < 0 {
+		t.Fatalf("out before the prompt = %q, want it to contain %q", beforePrompt, want)
+	}
+	if at < strings.Index(beforePrompt, authURL) {
+		t.Errorf("verification code printed before the authorize URL; out = %q", beforePrompt)
+	}
+	if strings.Contains(out.String(), VerificationCode(verifier)) {
+		t.Errorf("out contains a code derived from the verifier: %q", out.String())
+	}
+}
+
+// The loopback redirect gets no code on the approval page, so none is printed.
+func TestLogin_LoopbackPrintsNoVerificationCode(t *testing.T) {
+	f := newFakeAS(t)
+	_, out, err := loginWithBrowser(t, f, 10*time.Second, func(authURL string) {
+		q := f.authorize(authURL, "code-6")
+		browserGet(t, callbackURL(q.Get("redirect_uri"), map[string]string{
+			"code": "code-6", "state": q.Get("state"), "iss": f.srv.URL,
+		}))
+	})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if strings.Contains(out, "Verification code") {
+		t.Errorf("loopback output = %q, want no Verification code", out)
+	}
+}
+
+// CLI-010: the paste prompt is bounded by the same timer as the loopback wait.
+func TestCodeFromUser_TimesOut(t *testing.T) {
+	f := newFakeAS(t)
+	release := make(chan struct{})
+	defer close(release)
+	start := time.Now()
+	_, err := Login(t.Context(), f.metadata(), LoginOptions{
+		NoBrowser: true,
+		Timeout:   100 * time.Millisecond,
+		Prompt: func(string) (string, error) {
+			<-release
+			return "", errors.New("released")
+		},
+		Out: &bytes.Buffer{},
+	})
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("Login = %v, want ErrTimeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("Login took %v, want about 100ms", elapsed)
+	}
+	if n := f.exchanges.Load(); n != 0 {
+		t.Errorf("exchanges = %d, want 0", n)
 	}
 }

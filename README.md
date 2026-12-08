@@ -92,6 +92,10 @@ qf myapp collect report.json --format playwright
 # Parse and preview locally without sending (no auth required)
 qf myapp collect results.xml --dry-run --output json
 
+# Upload, then print one JSON line on stdout:
+# {"launch":12,"total":48,"passed":46,"failed":2,"skipped":0,"errors":0}
+qf myapp collect results.xml --output json
+
 # Upload videos and Playwright traces too (opt-in — see below)
 qf myapp collect ./qualflare-results --upload-artifacts=video,trace
 
@@ -111,7 +115,7 @@ and different runs do not, so a file left over from an earlier run is recognised
 $ qf myproj collect ./qualflare-results
 ignored 1 file(s) from 1 earlier run(s) (--allow-mixed-runs to include them)
 Processing 2 test result file(s)...
-OK Test results collected successfully
+OK Test results collected successfully (launch #12; 48 tests: 46 passed, 2 failed, 0 skipped, 0 errors)
 ```
 
 The run that just finished is uploaded; older files stay on disk untouched. There is nothing to
@@ -159,7 +163,7 @@ ones that still fit, sends the results, and says once what was left out. The tex
 is the server's own message:
 
 ```
-storage is full: 3 file(s) were not uploaded. Storage is full (1.2 GB of 1.0 GB). Results are still saved, but new files are not. Delete old runs, wait for run files older than 30 days to expire, or upgrade the plan.
+warning: storage is full: 3 file(s) were not uploaded. Storage is full (1.2 GB of 1.0 GB). Results are still saved, but new files are not. Delete old runs, wait for run files older than 30 days to expire, or upgrade the plan.
 ```
 
 A refused video or trace stays as a name-only row, like a failed upload. A refused screenshot is
@@ -201,27 +205,25 @@ CI and scripts sign in with an API token, not the browser. Add a single step aft
 
 ```yaml
 - name: Upload test results
-  run: |
-    qf login ci "$QF_TOKEN" --force
-    qf ci collect test-results/*.xml
+  run: qf ci collect test-results/*.xml
   env:
     QF_TOKEN: ${{ secrets.QF_TOKEN }}
     QF_BRANCH: ${{ github.ref_name }}
     QF_COMMIT: ${{ github.sha }}
 ```
 
-`qf` is a single static binary with no runtime dependencies. If you're using GitLab CI, CircleCI, Jenkins, or another platform, download the binary from [Releases](https://github.com/qualflare/qualflare-cli/releases/latest) and run the same two commands. See [the CI/CD guides](https://docs.qualflare.com/docs/cli/ci-cd) for platform-specific snippets.
+`qf` is a single static binary with no runtime dependencies. If you're using GitLab CI, CircleCI, Jenkins, or another platform, download the binary from [Releases](https://github.com/qualflare/qualflare-cli/releases/latest) and run the same command. `QF_TOKEN` is read from the environment by every command, kept in memory and never written to disk; `ci` is any identifier. On a runner that already stored a token, run `qf logout ci`. A job whose tests can legitimately be empty, such as an empty shard, needs `--allow-empty` (or `QF_ALLOW_EMPTY=true`); otherwise a report with no tests fails with exit 1 and nothing is uploaded. See [the CI/CD guides](https://docs.qualflare.com/docs/cli/ci-cd) for platform-specific snippets.
 
 ### Exit codes
 
 | Code | Meaning | Retry? |
 |------|---------|--------|
 | `0` | Success | |
-| `1` | Any other failure: a bad file or flag, a rejected report (`400`), or no answer from the server | |
-| `3` | The token is invalid or expired (`401`) | No |
+| `1` | Any other failure: a bad file or flag, a rejected report (`400`), an empty report | |
+| `3` | The token is invalid or expired (`401`), the sign-in has ended, or it belongs to a different endpoint | No |
 | `4` | A plan limit, a frozen workspace or another billing refusal (`402`), or access denied (`403`) | No |
 | `5` | Not found (`404`) | No |
-| `7` | Temporary server problem (`429` or `5xx`) | Yes |
+| `7` | Temporary, retry later: `429`, `5xx`, a network error or timeout, an answer that is not JSON. A failed upload may already be recorded: check the project's launches before uploading again | Later |
 
 ### Keeping CI green at a plan limit
 
@@ -358,6 +360,7 @@ Key environment variables:
 | `QF_COMMIT_MESSAGE` | Commit message used to name the launch by its subject line. If unset it is detected from CI variables, GitHub's event file or git; pull-request builds use the request's title where the CI provides one, otherwise nothing is sent |
 | `QF_NO_COMMIT_MESSAGE` | Set to `true` or `1` to send no commit message at all, even if `QF_COMMIT_MESSAGE` is set |
 | `QF_WARN_ON_PLAN_LIMIT` | Set to `true` or `1` to warn instead of failing when a plan limit refuses the upload. See [Keeping CI green at a plan limit](#keeping-ci-green-at-a-plan-limit). |
+| `QF_ALLOW_EMPTY` | Set to `true` or `1` to accept report files that hold no tests (same as `--allow-empty` on `collect` and `validate`). Without it, a report set with 0 tests uploads nothing and exits 1. |
 | `QF_ENVIRONMENT` | Environment uid to upload into. Overrides the environment recorded in a `qualflare-json` report; `--environment` overrides both. Falls back to `development`. |
 
 Run `qf --help` for the full list of flags and environment variables.

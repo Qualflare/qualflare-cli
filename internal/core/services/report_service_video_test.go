@@ -224,7 +224,7 @@ func TestProcessTestResultsGivesVideoUploadAnIndependentContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 
-	if err := svc.ProcessTestResults(ctx, []string{f}, domain.FrameworkJUnit); err != nil {
+	if _, err := svc.ProcessTestResults(ctx, []string{f}, domain.FrameworkJUnit); err != nil {
 		t.Fatalf("ProcessTestResults() = %v", err)
 	}
 

@@ -26,11 +26,17 @@ const (
 // --force rather than a sentinel.
 var ErrNotFound = errors.New("identifier not found")
 
+// ErrLockTimeout means another qf process held the credentials lock for too
+// long. It is transient: the CLI exits 7 for it.
+var ErrLockTimeout = errors.New("timed out waiting for the credentials lock")
+
 // Identifier holds the credentials saved for one project alias.
 //
-// A pasted token fills Token only. An OAuth sign-in fills Kind, AccessToken,
-// RefreshToken, ExpiresAt and Issuer instead. Every field is omitted when empty,
-// so a pasted entry serialises exactly as it did before OAuth existed.
+// A pasted token fills Token and Endpoint, the API endpoint it was saved for
+// (empty for an entry saved before endpoints were recorded). An OAuth sign-in
+// fills Kind, AccessToken, RefreshToken, ExpiresAt and Issuer instead. Every
+// field is omitted when empty, so an entry written by Set serialises exactly as
+// it did before OAuth existed.
 type Identifier struct {
 	Token        string    `toml:"token,omitempty"`
 	Kind         string    `toml:"kind,omitempty"`
@@ -38,6 +44,7 @@ type Identifier struct {
 	RefreshToken string    `toml:"refresh_token,omitempty"`
 	ExpiresAt    time.Time `toml:"expires_at,omitempty"`
 	Issuer       string    `toml:"issuer,omitempty"`
+	Endpoint     string    `toml:"endpoint,omitempty"`
 }
 
 type fileFormat struct {
@@ -79,11 +86,7 @@ func Load(path string) (*Store, error) {
 		}
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	// Warn (don't fail — that would lock the user out) if the token file is
-	// group/world-accessible, so a 0644 file doesn't silently expose the token (SEC-05).
-	if info, statErr := os.Stat(path); statErr == nil && info.Mode().Perm()&0o077 != 0 {
-		fmt.Fprintf(os.Stderr, "warning: %s is group/world-accessible (mode %04o); run `chmod 600 %s` to protect your API token\n", path, info.Mode().Perm(), path)
-	}
+	tightenPermissions(path)
 	if len(b) == 0 {
 		return s, nil
 	}
@@ -137,9 +140,15 @@ func (s *Store) Has(id string) bool {
 	return ok
 }
 
-// Set inserts or replaces the token for id.
+// Set inserts or replaces the token for id, with no endpoint recorded.
 func (s *Store) Set(id, token string) {
 	s.data.Identifiers[id] = Identifier{Token: token}
+}
+
+// SetBound inserts or replaces the pasted token for id, bound to the API
+// endpoint it was saved for: the CLI refuses to send it anywhere else.
+func (s *Store) SetBound(id, token, endpoint string) {
+	s.data.Identifiers[id] = Identifier{Token: token, Endpoint: endpoint}
 }
 
 // Delete removes id. Returns ErrNotFound if absent.
