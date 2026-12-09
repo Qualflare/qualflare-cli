@@ -200,9 +200,10 @@ func TestListHelp_ShowsSortFields(t *testing.T) {
 	}
 }
 
-// CLI-016 docs mitigation: the environment filter matches the UID, which launch JSON
-// does not carry, so the help says so and the example no longer passes a name.
-// The Example lives on the parent "launches" command (see ledger F21).
+// CLI-016: the environment filter matches the UID, not the name, so the help says so
+// and the example no longer passes a name. The Example lives on the parent "launches"
+// command (see ledger F21). Launch JSON carries the UID as environmentUid since
+// api-service !1492, so the help points there instead of saying the JSON lacks it.
 func TestLaunchesHelp_EnvironmentSaysUID(t *testing.T) {
 	parent := helpOutput(t, (&CLI{}).createLaunchesCommand(), "--help")
 	if !strings.Contains(parent, "<environment-uid>") {
@@ -215,5 +216,11 @@ func TestLaunchesHelp_EnvironmentSaysUID(t *testing.T) {
 	list := helpOutput(t, (&CLI{}).createLaunchesCommand(), "list", "--help")
 	if !strings.Contains(list, "environment UID") {
 		t.Errorf("launches list --help lacks \"environment UID\":\n%s", list)
+	}
+	if !strings.Contains(list, "environmentUid") {
+		t.Errorf("launches list --help does not name the environmentUid field:\n%s", list)
+	}
+	if strings.Contains(list, "environmentId only") {
+		t.Errorf("launches list --help still says launch JSON lacks the UID:\n%s", list)
 	}
 }
