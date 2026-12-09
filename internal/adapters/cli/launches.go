@@ -34,7 +34,7 @@ func (c *CLI) createLaunchesCommand() *cobra.Command {
 		registerFilters: func(lc *cobra.Command) {
 			lc.Flags().IntVar(&milestoneSeq, "milestone", 0, "Filter by milestone sequence number")
 			lc.Flags().StringSliceVar(&environments, "environment", nil,
-				"Filter by environment UID (not the name: launch JSON shows environmentName and environmentId only; use the UID from the project's environment settings)")
+				"Filter by environment UID, not the name (launch JSON shows it as environmentUid; it is also in the project's environment settings)")
 		},
 		buildRequest: func(cmd *cobra.Command, params url.Values) (string, error) {
 			// A set milestone below 1 is an error, not "no filter" (CLI-016).
