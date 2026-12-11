@@ -324,6 +324,41 @@ func TestConfig_QFAPIURL(t *testing.T) {
 	}
 }
 
+// A refused QF_API_URL is echoed in the error, and Tern shows that error in a pane.
+// Credentials written into the URL (user:password@, or a token as the user name)
+// must not be echoed with it. The host stays, so the message still says what was wrong.
+func TestConfig_QFAPIURL_ErrorHidesCredentials(t *testing.T) {
+	cases := []struct {
+		name, env, keepsHost string
+	}{
+		{"http remote with password", "http://user:s3cret@example.com", "example.com"},
+		{"bad scheme with password", "ftp://user:s3cret@example.com", "example.com"},
+		{"no host with password", "https://user:s3cret@", ""},
+		{"no scheme with password", "user:s3cret@example.com", "example.com"},
+		{"slash inside the password", "https://user:pa/s3cret@example.com", "example.com"},
+		{"token as the user name", "http://s3cret@example.com", "example.com"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("QF_API_URL", tc.env)
+			_, err := NewConfig()
+			if err == nil {
+				t.Fatalf("want error for %q", tc.env)
+			}
+			msg := err.Error()
+			if strings.Contains(msg, "s3cret") || strings.Contains(msg, "user:") {
+				t.Errorf("error %q echoes the credentials in QF_API_URL", msg)
+			}
+			if !strings.Contains(msg, "QF_API_URL") {
+				t.Errorf("error %q should name QF_API_URL", msg)
+			}
+			if tc.keepsHost != "" && !strings.Contains(msg, tc.keepsHost) {
+				t.Errorf("error %q should still name the host %q", msg, tc.keepsHost)
+			}
+		})
+	}
+}
+
 // QF_WARN_ON_PLAN_LIMIT follows the other boolean variables: only "true" and "1"
 // turn it on, and it is off when unset, so nobody opts in by accident.
 func TestLoadFromEnv_WarnOnPlanLimit(t *testing.T) {

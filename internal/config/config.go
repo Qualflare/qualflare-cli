@@ -196,7 +196,7 @@ func (c *Config) LoadFromEnv() error {
 func parseAPIURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.Hostname() == "" {
-		return "", fmt.Errorf("invalid QF_API_URL %q: want an https URL with a host", raw)
+		return "", fmt.Errorf("invalid QF_API_URL %q: want an https URL with a host", shownAPIURL(raw))
 	}
 	switch u.Scheme {
 	case "https":
@@ -204,12 +204,29 @@ func parseAPIURL(raw string) (string, error) {
 		switch strings.ToLower(u.Hostname()) {
 		case "127.0.0.1", "::1", "localhost":
 		default:
-			return "", fmt.Errorf("invalid QF_API_URL %q: http is only allowed for a loopback host (127.0.0.1, ::1, localhost); use https", raw)
+			return "", fmt.Errorf("invalid QF_API_URL %q: http is only allowed for a loopback host (127.0.0.1, ::1, localhost); use https", shownAPIURL(raw))
 		}
 	default:
-		return "", fmt.Errorf("invalid QF_API_URL %q: scheme must be https", raw)
+		return "", fmt.Errorf("invalid QF_API_URL %q: scheme must be https", shownAPIURL(raw))
 	}
 	return strings.TrimRight(u.String(), "/"), nil
+}
+
+// shownAPIURL is raw as an error may echo it: everything between the scheme and the
+// last "@" (user:password, or a token written as the user name) becomes "***", so a
+// refused value never puts its credentials in a terminal, a log or a Tern pane. It
+// works on the text, not a parsed URL: a value that fails to parse is echoed too, and
+// an unescaped "/" or "#" in a password moves where a parser thinks the host starts.
+func shownAPIURL(raw string) string {
+	at := strings.LastIndex(raw, "@")
+	if at < 0 {
+		return raw
+	}
+	start := 0
+	if i := strings.Index(raw, "://"); i >= 0 && i < at {
+		start = i + len("://")
+	}
+	return raw[:start] + "***" + raw[at:]
 }
 
 // The env* helpers share one rule: an unset, empty, or unparseable variable leaves the
