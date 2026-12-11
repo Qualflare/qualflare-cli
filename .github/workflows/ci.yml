@@ -148,6 +148,11 @@ jobs:
           node scripts/build-npm-packages.mjs 0.0.0-ci
           node scripts/verify-npm-packages.mjs 0.0.0-ci
 
+      # The dist-tag rule: `latest` only moves forward, so a backfill of an older version
+      # cannot hand it out again (it did on 2026-12-10).
+      - name: Test the npm publish scripts
+        run: node --test scripts/npm-dist-tag.test.mjs scripts/publish-npm-packages.test.mjs
+
   release-config:
     name: Validate Release Config
     runs-on: ubuntu-latest

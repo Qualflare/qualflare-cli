@@ -3,7 +3,9 @@ name: Publish npm
 # Standalone publisher for the @qualflare/cli wrapper. The tag release workflow
 # publishes npm automatically; this exists to backfill or retry a single version
 # (e.g. after an NPM_TOKEN fix) without re-running goreleaser, which errors on an
-# already-published release.
+# already-published release. A version older than npm's current `latest` is
+# published under the `backfill` dist-tag, so `latest` stays on the newest release
+# (scripts/npm-dist-tag.mjs). Retrying is safe: versions already on npm are skipped.
 
 on:
   workflow_dispatch:
