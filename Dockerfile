@@ -1,4 +1,4 @@
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk --no-cache add ca-certificates tzdata \
     && adduser -D -u 10001 qf
 COPY qf /usr/local/bin/qf
