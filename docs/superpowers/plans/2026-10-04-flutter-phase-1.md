@@ -49,7 +49,7 @@
 - [ ] **Step 1: Create the spike branch from main**
 
 ```bash
-cd /Users/ibrahim/Astrais/qualflare-cli
+cd ~/Astrais/qualflare-cli
 git fetch origin && git worktree add -b spike/flutter-output ../qualflare-cli-spike origin/main
 cd ../qualflare-cli-spike
 ```
@@ -309,7 +309,7 @@ diff <(jq -c 'del(.time)' flutter-output-widget/widget-machine.jsonl | grep -v '
 
 ```bash
 git push origin --delete spike/flutter-output
-cd /Users/ibrahim/Astrais/qualflare-cli && git worktree remove ../qualflare-cli-spike && git branch -D spike/flutter-output
+cd ~/Astrais/qualflare-cli && git worktree remove ../qualflare-cli-spike && git branch -D spike/flutter-output
 ```
 
 ---
@@ -332,7 +332,7 @@ cd /Users/ibrahim/Astrais/qualflare-cli && git worktree remove ../qualflare-cli-
 - [ ] **Step 1: Create the worktree and confirm the migration head**
 
 ```bash
-cd /Users/ibrahim/Astrais/api-service && git fetch origin
+cd ~/Astrais/api-service && git fetch origin
 git worktree add -b feat/test-type-flutter ../api-flutter origin/main && cd ../api-flutter
 git ls-tree --name-only origin/main db/migrations/ | sort | tail -1
 ```
@@ -412,7 +412,7 @@ gofmt -w internal db/sqlc/models.go
 
 ```bash
 go build ./... && go vet ./internal/core/domain/...
-ln -s /Users/ibrahim/Astrais/app-ui ../app-ui   # the TypeScript drift gates read app-ui beside api-service
+ln -s ~/Astrais/app-ui ../app-ui   # the TypeScript drift gates read app-ui beside api-service
 go test ./...
 rm ../app-ui
 bash deploy/scripts/validate-migrate-target.sh .gitlab/ci/deploy-prod.yml
@@ -456,7 +456,7 @@ After that MR merges: `deploy-prod:api-service` must succeed on a prod pipeline 
 - [ ] **Step 1: Create the worktree and install**
 
 ```bash
-cd /Users/ibrahim/Astrais/app-ui && git fetch origin
+cd ~/Astrais/app-ui && git fetch origin
 git worktree add -b feat/test-type-flutter ../app-ui-flutter origin/main && cd ../app-ui-flutter
 pnpm install --frozen-lockfile
 ```
@@ -514,7 +514,7 @@ glab mr create --source-branch feat/test-type-flutter --target-branch main --tit
 - [ ] **Step 5: Before promoting, confirm the server is in prod**
 
 ```bash
-cd /Users/ibrahim/Astrais/api-service && git fetch origin
+cd ~/Astrais/api-service && git fetch origin
 git branch -r --contains "$(git log origin/main --format=%H -1 -- db/migrations/0296_test_type_flutter.up.sql)" | grep 'origin/prod$'
 ```
 
