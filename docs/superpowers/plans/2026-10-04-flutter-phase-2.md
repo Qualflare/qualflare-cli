@@ -205,7 +205,7 @@ Expected: every file reports framework `flutter`; widget-machine shows 3 passed 
 
 ### Task 6: Claude Code plugin 0.21.0
 
-**Repo:** qualflare-claude-code (local checkout `/Users/ibrahim/Astrais/qualflare-ai`), branch `feat/flutter`.
+**Repo:** qualflare-claude-code (local checkout `~/Astrais/qualflare-ai`), branch `feat/flutter`.
 
 **Files:**
 - Modify: `skills/qf-init/references/framework-slugs.md` — a `flutter` row after `appium`: category E2E; detected by `pubspec.yaml` with `flutter_test` or `integration_test` under `dev_dependencies`; note "widget and integration_test suites; plain `test()` cases in the same run are uploaded too". Test-file globs row: `test/**/*_test.dart`, `integration_test/**/*_test.dart`
