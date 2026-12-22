@@ -197,6 +197,9 @@ homebrew_casks:
       owner: qualflare
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: Qualflare Root
+      email: 336645545+qfroot@users.noreply.github.com
     homepage: https://github.com/qualflare/qualflare-cli
     description: CLI tool for collecting test results for Qualflare
     skip_upload: "{{ if and .Env.HOMEBREW_TAP_TOKEN (not .Prerelease) }}false{{ else }}true{{ end }}"
