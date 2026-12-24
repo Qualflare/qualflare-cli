@@ -3,6 +3,7 @@ package phpunit
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"qualflare-cli/internal/core/domain"
 )
@@ -187,5 +188,27 @@ func TestPHPUnitParser_AssertionsAreStillSummed(t *testing.T) {
 	}
 	if suite.Assertions != 4 {
 		t.Errorf("expected 4 assertions summed across cases, got %d", suite.Assertions)
+	}
+}
+
+// A case directly under <testsuites> must be read like any other (QF-255).
+func TestPHPUnitParser_KeepsCasesOutsideATestsuite(t *testing.T) {
+	suite, err := New().Parse(strings.NewReader(`<testsuites>
+  <testcase name="testOutside" class="App\OutsideTest" assertions="2" time="0.25"><failure type="E">boom</failure></testcase>
+  <testsuite name="Suite" time="0.5">
+    <testcase name="testInside" class="App\InsideTest" assertions="1" time="0.5"/>
+  </testsuite>
+</testsuites>`))
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if suite.TotalTests != 2 || suite.Passed != 1 || suite.Failed != 1 {
+		t.Fatalf("counts = total:%d passed:%d failed:%d, want 2/1/1", suite.TotalTests, suite.Passed, suite.Failed)
+	}
+	if suite.Assertions != 3 {
+		t.Errorf("assertions = %d, want 3", suite.Assertions)
+	}
+	if want := 750 * time.Millisecond; suite.Duration != want {
+		t.Errorf("duration = %s, want %s", suite.Duration, want)
 	}
 }

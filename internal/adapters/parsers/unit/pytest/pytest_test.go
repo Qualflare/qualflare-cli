@@ -460,3 +460,28 @@ func TestPytestParser_NamelessCasesAreNeverMerged(t *testing.T) {
 		t.Fatalf("expected 2 nameless cases to survive, got %d", len(suite.Cases))
 	}
 }
+
+// Merged reports can hold cases directly under <testsuites>; they must be read
+// like any other, reruns included (QF-255).
+func TestPytestParser_KeepsCasesOutsideATestsuite(t *testing.T) {
+	suite, err := New().Parse(strings.NewReader(`<testsuites>
+  <testcase classname="tests.test_a" name="test_outside" time="0.25"><failure message="boom">trace</failure></testcase>
+  <testcase classname="tests.test_a" name="test_rerun" time="0.25"><failure message="first">trace</failure></testcase>
+  <testcase classname="tests.test_a" name="test_rerun" time="0.25"/>
+  <testsuite name="pytest" time="1.0">
+    <testcase classname="tests.test_b" name="test_inside" time="0.5"/>
+  </testsuite>
+</testsuites>`))
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if suite.TotalTests != 3 || suite.Passed != 2 || suite.Failed != 1 {
+		t.Fatalf("counts = total:%d passed:%d failed:%d, want 3/2/1", suite.TotalTests, suite.Passed, suite.Failed)
+	}
+	if want := 1750 * time.Millisecond; suite.Duration != want {
+		t.Errorf("duration = %s, want %s", suite.Duration, want)
+	}
+	if suite.Name != "pytest" {
+		t.Errorf("name = %q, want %q", suite.Name, "pytest")
+	}
+}

@@ -15,7 +15,10 @@ import (
 	"qualflare-cli/internal/core/domain"
 )
 
-// TestSuites is the root element of a JUnit XML report.
+// TestSuites is the root element of a JUnit XML report. Some runners write cases
+// directly under it, outside any <testsuite>: Node's built-in runner does so for
+// every test that is not inside describe(). TestCases captures them so they are
+// not silently dropped (QF-255).
 type TestSuites struct {
 	XMLName    xml.Name    `xml:"testsuites"`
 	Name       string      `xml:"name,attr"`
@@ -24,6 +27,7 @@ type TestSuites struct {
 	Errors     int         `xml:"errors,attr"`
 	Skipped    int         `xml:"skipped,attr"`
 	Time       string      `xml:"time,attr"`
+	TestCases  []TestCase  `xml:"testcase"`
 	TestSuites []TestSuite `xml:"testsuite"`
 }
 
@@ -108,7 +112,7 @@ func Parse(reader io.Reader, framework domain.Framework) (*domain.Suite, error) 
 		testSuites.TestSuites = []TestSuite{singleSuite}
 	}
 
-	if len(testSuites.TestSuites) == 0 {
+	if len(testSuites.TestSuites) == 0 && len(testSuites.TestCases) == 0 {
 		// Cases must be a non-nil slice: the server validates it as `required`,
 		// and a nil slice marshals to `null`, 400-ing the whole multi-file
 		// upload (SYNC-06). Category is stamped so an empty file still declares
@@ -134,6 +138,8 @@ func mergeSuites(testSuites TestSuites, framework domain.Framework) *domain.Suit
 	var totalDuration time.Duration
 	var suiteTimestamp time.Time
 
+	// Cases outside any suite are read as one unnamed suite.
+	collectSuite(&TestSuite{TestCases: testSuites.TestCases}, suite, &totalDuration, &suiteTimestamp)
 	for i := range testSuites.TestSuites {
 		collectSuite(&testSuites.TestSuites[i], suite, &totalDuration, &suiteTimestamp)
 	}
