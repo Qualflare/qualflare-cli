@@ -89,3 +89,22 @@ func TestExpandDirectories_KeepsAllureResultsWhole(t *testing.T) {
 		t.Fatalf("expected the directory itself, got %v", out)
 	}
 }
+
+// An .xcresult is a folder that is ONE input. It holds no .json reports, so
+// expanding it refused every bundle before the XCTest parser saw it (QF-206).
+func TestExpandDirectories_KeepsResultBundlesWhole(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "TestResults.xcresult")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Shell completion adds the trailing slash.
+	for _, arg := range []string{bundle, bundle + string(filepath.Separator)} {
+		out, err := expandDirectories([]string{arg})
+		if err != nil {
+			t.Fatalf("%s: %v", arg, err)
+		}
+		if len(out) != 1 || out[0] != arg {
+			t.Errorf("%s: got %v, want the bundle itself", arg, out)
+		}
+	}
+}

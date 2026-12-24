@@ -152,6 +152,30 @@ func TestConvertTestCase_FailedCaseIsNotFlaky(t *testing.T) {
 }
 
 // SEC-04 depends on these landing in Properties under exactly these keys.
+// xcresultparser marks a test that passed on a retry with flaky="true" on the
+// <testcase> and gives no count, so none is made up (QF-206).
+func TestParse_FlakyAttribute(t *testing.T) {
+	const report = `<testsuites><testsuite name="s">
+		<testcase name="flaky" classname="C" flaky="true"/>
+		<testcase name="steady" classname="C" flaky="false"/>
+		<testcase name="unmarked" classname="C"/>
+		<testcase name="odd" classname="C" flaky="sometimes"/>
+		<testcase name="failed" classname="C" flaky="true"><failure message="no"/></testcase>
+	</testsuite></testsuites>`
+	suite, err := Parse(strings.NewReader(report), domain.FrameworkXCTest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range suite.Cases {
+		if want := c.Name == "flaky"; (c.IsFlaky != nil && *c.IsFlaky) != want {
+			t.Errorf("%s: IsFlaky = %v, want %v", c.Name, c.IsFlaky, want)
+		}
+		if c.RetryCount != nil {
+			t.Errorf("%s: RetryCount = %d, want nil", c.Name, *c.RetryCount)
+		}
+	}
+}
+
 func TestConvertTestCase_CapturedOutput(t *testing.T) {
 	got := convertTestCase(TestCase{Name: "t", SystemOut: "stdout here", SystemErr: "stderr here"})
 	if got.Properties["system-out"] != "stdout here" || got.Properties["system-err"] != "stderr here" {

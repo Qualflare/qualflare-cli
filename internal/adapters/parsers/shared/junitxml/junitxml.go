@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"strconv"
 	"time"
 
 	"golang.org/x/net/html/charset"
@@ -53,6 +54,7 @@ type TestCase struct {
 	Name       string     `xml:"name,attr"`
 	Classname  string     `xml:"classname,attr"`
 	Time       string     `xml:"time,attr"`
+	Flaky      string     `xml:"flaky,attr"` // xcresultparser: "true" when a retry passed
 	Failure    *Failure   `xml:"failure,omitempty"`
 	Error      *Error     `xml:"error,omitempty"`
 	Skipped    *Skipped   `xml:"skipped,omitempty"`
@@ -226,6 +228,11 @@ func convertTestCase(tc TestCase) domain.Case {
 	// failing, however many times it was retried.
 	if status == domain.StatusPassed && testCase.RetryCount != nil {
 		testCase.IsFlaky = domain.BoolPtr(*testCase.RetryCount > 0)
+	}
+	// A string, not a bool field: a value that is no boolean would otherwise
+	// fail the whole report.
+	if marked, err := strconv.ParseBool(tc.Flaky); err == nil && marked && status == domain.StatusPassed {
+		testCase.IsFlaky = domain.BoolPtr(true)
 	}
 
 	if errMsg != "" || stackTrace != "" || errType != "" {

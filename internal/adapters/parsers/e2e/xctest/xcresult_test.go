@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"qualflare-cli/internal/core/domain"
 )
@@ -93,7 +92,11 @@ func TestBuildCasesFromTestNodes(t *testing.T) {
 		t.Fatalf("decode error: %v", err)
 	}
 
-	cases := buildCasesFromTestNodes(resp.TestNodes)
+	nodes := testCaseNodes(resp.TestNodes)
+	cases := make([]domain.Case, 0, len(nodes))
+	for _, n := range nodes {
+		cases = append(cases, caseFromTestNode(n))
+	}
 	if len(cases) != 2 {
 		t.Fatalf("cases = %d, want 2 (only Test Case nodes, not the Plan/bundle/Suite ancestors)", len(cases))
 	}
@@ -183,93 +186,6 @@ func TestMapTestResult(t *testing.T) {
 		if got := mapTestResult(tt.result); got != tt.want {
 			t.Errorf("mapTestResult(%q) = %q, want %q", tt.result, got, tt.want)
 		}
-	}
-}
-
-// Captured from a real bundle, generated with:
-//
-//	xcodebuild test -retry-tests-on-failure -test-iterations 3 -resultBundlePath Probe.xcresult
-//	xcrun xcresulttool get test-results test-details --path Probe.xcresult \
-//	    --test-id 'XcProbeTests/testFlakyAcrossRetries()' --compact
-//
-// Note what is NOT used below: `duration` ("0,75s") and `name` ("First Run",
-// "Retry 1") are both LOCALIZED — that comma is a decimal separator on a
-// Turkish-locale machine. Only durationInSeconds, nodeType, nodeIdentifier and
-// result are safe to read.
-const flakyTestDetailsJSON = `{
-  "testIdentifier": "XcProbeTests/testFlakyAcrossRetries()",
-  "testResult": "Passed",
-  "testRuns": [
-    {
-      "children": [
-        {
-          "children": [{"name": "XcProbeTests.testFlakyAcrossRetries()", "nodeType": "Source Code Reference"}],
-          "name": "failed - failing on the first attempt so a retry has something to fix",
-          "nodeType": "Test Case Run",
-          "result": "Failed"
-        }
-      ],
-      "duration": "0,75s", "durationInSeconds": 0.7480369806289673,
-      "name": "First Run", "nodeIdentifier": "1", "nodeType": "Repetition", "result": "Failed"
-    },
-    {
-      "duration": "0,00061s", "durationInSeconds": 0.0006080865859985352,
-      "name": "Retry 1", "nodeIdentifier": "2", "nodeType": "Repetition", "result": "Passed"
-    }
-  ]
-}`
-
-// The same command for a test that ran once. The shape is DIFFERENT: with no
-// repetitions there are no Repetition nodes at all, and testRuns[0] is the
-// device that ran it. Assuming the retried shape here would have produced one
-// bogus attempt for every ordinary test in every suite.
-const singleRunTestDetailsJSON = `{
-  "testIdentifier": "XcProbeTests/testPasses()",
-  "testResult": "Passed",
-  "testRuns": [
-    {
-      "children": [
-        {"duration": "0,00061s", "durationInSeconds": 0.0006051063537597656,
-         "name": "Test Scheme Action", "nodeIdentifier": "1",
-         "nodeType": "Test Plan Configuration", "result": "Passed"}
-      ],
-      "details": "macOS 26.5.2", "durationInSeconds": 0.0006051063537597656,
-      "name": "Mac mini", "nodeIdentifier": "00006020-0016086C2133C01E", "nodeType": "Device"
-    }
-  ]
-}`
-
-func TestAttemptsFromTestDetails_Retried(t *testing.T) {
-	var resp testDetailsResponse
-	if err := decodeXCResultJSON([]byte(flakyTestDetailsJSON), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	attempts := attemptsFromTestRuns(resp.TestRuns)
-	if len(attempts) != 2 {
-		t.Fatalf("got %d attempts, want 2 (a first run and its retry)", len(attempts))
-	}
-	if attempts[0].Status != domain.StatusFailed || attempts[1].Status != domain.StatusPassed {
-		t.Errorf("got %q then %q, want failed then passed", attempts[0].Status, attempts[1].Status)
-	}
-	if attempts[0].Number != 1 || attempts[1].Number != 2 {
-		t.Errorf("attempt numbers were %d,%d — want 1,2", attempts[0].Number, attempts[1].Number)
-	}
-	if !strings.Contains(attempts[0].Message, "failing on the first attempt") {
-		t.Errorf("the failed attempt lost its message: %q", attempts[0].Message)
-	}
-	// Read from durationInSeconds, never the localized "0,75s" string.
-	if attempts[0].Duration < 700*time.Millisecond {
-		t.Errorf("duration = %v, want ~0.748s from durationInSeconds", attempts[0].Duration)
-	}
-}
-
-func TestAttemptsFromTestDetails_SingleRunHasNoAttemptHistory(t *testing.T) {
-	var resp testDetailsResponse
-	if err := decodeXCResultJSON([]byte(singleRunTestDetailsJSON), &resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if attempts := attemptsFromTestRuns(resp.TestRuns); len(attempts) != 0 {
-		t.Errorf("a test that ran once must carry no attempt history, got %d: %+v", len(attempts), attempts)
 	}
 }
 

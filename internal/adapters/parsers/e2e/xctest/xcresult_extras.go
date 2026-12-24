@@ -18,10 +18,9 @@ import (
 // Everything xcresulttool exposes beyond the case list and its activities:
 // per-attempt retry history, and attachments with their bytes.
 //
-// Both were already in the bundle. The retry history needed one subcommand
-// nobody was calling, and the attachments needed an export whose manifest is
-// keyed by test — which is why this is a parser change and not an in-process
-// reporter for iOS.
+// The retry history is in the test listing already, as Repetition nodes. The
+// attachments need an export whose manifest is keyed by test — which is why this
+// is a parser change and not an in-process reporter for iOS.
 //
 // A rule runs through this whole file: READ NOTHING THAT IS TRANSLATED.
 // xcresulttool localizes its human-facing strings, which is not obvious until
@@ -34,26 +33,11 @@ import (
 // Attachments are inlined up to base.MaxInlineAttachmentBytes and
 // base.MaxInlineTotalBytes and take the artifact route beyond them.
 
-// testDetailsResponse mirrors `xcresulttool get test-results test-details`.
-type testDetailsResponse struct {
-	TestIdentifier string           `json:"testIdentifier"`
-	TestResult     string           `json:"testResult"`
-	TestRuns       []testDetailNode `json:"testRuns"`
-}
-
-type testDetailNode struct {
-	Name              string           `json:"name"`
-	NodeType          string           `json:"nodeType"`
-	NodeIdentifier    string           `json:"nodeIdentifier"`
-	Result            string           `json:"result"`
-	DurationInSeconds float64          `json:"durationInSeconds"`
-	Children          []testDetailNode `json:"children"`
-}
-
 // manifestEntry mirrors one element of the manifest.json that
 // `xcresulttool export attachments` writes beside the exported files.
 type manifestEntry struct {
 	TestIdentifier string               `json:"testIdentifier"`
+	TestURL        string               `json:"testIdentifierURL"`
 	Attachments    []manifestAttachment `json:"attachments"`
 }
 
@@ -65,80 +49,61 @@ type manifestAttachment struct {
 	DeviceName                 string `json:"deviceName"`
 }
 
-// attemptsForTest returns one attempt per repetition, or nil when the test ran
-// once. Best-effort like the activities call: a test whose details cannot be
-// read keeps its case-level result.
-func attemptsForTest(ctx context.Context, bundlePath, testID string) ([]domain.Attempt, error) {
-	if testID == "" {
-		return nil, nil
-	}
-	out, err := toolrun.Run(ctx, "xcrun", "xcresulttool", "get", "test-results", "test-details",
-		"--path", bundlePath, "--test-id", testID, "--compact")
-	if err != nil {
-		return nil, err
-	}
-	var resp testDetailsResponse
-	if err := decodeXCResultJSON(out, &resp); err != nil {
-		return nil, err
-	}
-	return attemptsFromTestRuns(resp.TestRuns), nil
-}
-
-// attemptsFromTestRuns finds Repetition nodes anywhere in the tree.
+// attemptsFromTestNode returns one attempt per repetition of a test, or nil when
+// it ran once — a single attempt says only what the case already says.
 //
-// Searching rather than indexing matters: the shape depends on whether the run
-// used repetitions at all. With them, testRuns holds Repetition nodes
-// directly; without them it holds the DEVICE that ran the test, whose child is
-// a Test Plan Configuration. Reading testRuns[0] as an attempt would invent
-// one for every ordinary test in every suite.
-//
-// Fewer than two repetitions means there is no history to tell, so nothing is
-// reported — a single attempt says only what the case already says.
-func attemptsFromTestRuns(runs []testDetailNode) []domain.Attempt {
-	var repetitions []testDetailNode
-	var walk func(nodes []testDetailNode)
-	walk = func(nodes []testDetailNode) {
+// The repetitions are the test's own children, or lie under each device,
+// configuration or argument it ran with. Xcode retries each of those on its own,
+// so they are lined up by position: attempt 2 is every second repetition, and it
+// failed if any of them did.
+func attemptsFromTestNode(test testNode) []domain.Attempt {
+	var attempts []domain.Attempt
+	var walk func(nodes []testNode)
+	walk = func(nodes []testNode) {
+		i := 0
 		for _, n := range nodes {
-			if n.NodeType == "Repetition" {
-				repetitions = append(repetitions, n)
-				continue // a repetition's children are its runs, not more repetitions
+			if n.NodeType != "Repetition" {
+				walk(n.Children)
+				continue
 			}
-			walk(n.Children)
+			if i == len(attempts) {
+				// Numbered by position, not by nodeIdentifier: the identifier is
+				// a string whose meaning is xcresulttool's, and the wire wants a
+				// 1-based sequence.
+				attempts = append(attempts, domain.Attempt{Number: i + 1, Status: mapTestResult(n.Result)})
+			}
+			a := &attempts[i]
+			if !didNotPass(a.Status) {
+				a.Status = mapTestResult(n.Result)
+			}
+			a.Duration += time.Duration(n.DurationInSeconds * float64(time.Second))
+			// Kept verbatim, including any "failed - " prefix: that is
+			// xcresulttool's own wording and may itself be translated.
+			if m := strings.Join(failureMessages(n.Children), "\n"); m != "" {
+				a.Message = strings.TrimPrefix(a.Message+"\n"+m, "\n")
+			}
+			i++
 		}
 	}
-	walk(runs)
+	walk(test.Children)
 
-	if len(repetitions) < 2 {
+	if len(attempts) < 2 {
 		return nil
-	}
-
-	attempts := make([]domain.Attempt, 0, len(repetitions))
-	for i, r := range repetitions {
-		attempts = append(attempts, domain.Attempt{
-			// Numbered by position, not by nodeIdentifier: the identifier is
-			// a string whose meaning is xcresulttool's, and the wire wants a
-			// 1-based sequence.
-			Number:   i + 1,
-			Status:   mapTestResult(r.Result),
-			Duration: time.Duration(r.DurationInSeconds * float64(time.Second)),
-			Message:  failureMessageFrom(r.Children),
-		})
 	}
 	return attempts
 }
 
-// failureMessageFrom pulls the message off a repetition's Test Case Run child.
-// The text is kept verbatim, including any "failed - " prefix: that prefix is
-// xcresulttool's own wording and may itself be translated, so stripping it
-// would be one more thing that behaves differently by locale.
-func failureMessageFrom(children []testDetailNode) string {
-	var messages []string
-	for _, c := range children {
-		if c.NodeType == "Test Case Run" && c.Name != "" {
-			messages = append(messages, c.Name)
-		}
+// totalDuration is the time a test took in all. A retried test's own duration
+// is the average of its attempts.
+func totalDuration(c *domain.Case) time.Duration {
+	if len(c.Attempts) == 0 {
+		return c.Duration
 	}
-	return strings.Join(messages, "\n")
+	var total time.Duration
+	for _, a := range c.Attempts {
+		total += a.Duration
+	}
+	return total
 }
 
 // retrySummary derives the two flags the wire carries alongside the attempts.
@@ -161,8 +126,47 @@ func retrySummary(attempts []domain.Attempt) (retries int, flaky bool) {
 	return retries, false
 }
 
+// The server's limits. It refuses the whole launch, not the one test, over a
+// test with more attachments or an attachment with a longer name.
+const (
+	maxCaseAttachments = 50
+	maxAttachmentName  = 255
+)
+
+// capAttachments brings one test's attachments down to the server's limit and
+// says how many it left out. First to go are the files nobody can open (Apple's
+// own event and view-hierarchy records), then the last of the ordinary ones; the
+// files recorded with a failure go last. What stays keeps its order.
+func capAttachments(atts []exportedAttachment) (kept []domain.Attachment, dropped int) {
+	excess := len(atts) - maxCaseAttachments
+	drop := make(map[int]bool)
+	for _, droppable := range []func(a exportedAttachment) bool{
+		func(a exportedAttachment) bool { return !a.failure && a.MimeType == mimeUnknown },
+		func(a exportedAttachment) bool { return !a.failure },
+		func(exportedAttachment) bool { return true },
+	} {
+		for i := len(atts) - 1; i >= 0 && len(drop) < excess; i-- {
+			if droppable(atts[i]) {
+				drop[i] = true
+			}
+		}
+	}
+	for i, a := range atts {
+		if !drop[i] {
+			kept = append(kept, a.Attachment)
+		}
+	}
+	return kept, len(drop)
+}
+
+// exportedAttachment keeps what capAttachments needs to choose.
+type exportedAttachment struct {
+	domain.Attachment
+	failure bool // recorded with a failure
+}
+
 // exportAttachments runs the export once for the whole bundle and returns the
-// attachments keyed by test identifier.
+// attachments keyed by test identifier, and by test URL (see testRefs).
 //
 // Once per run, not once per test: the export writes every attachment and one
 // manifest, so asking per test would re-export the lot each time.
@@ -171,7 +175,7 @@ func retrySummary(attempts []domain.Attempt) (retries int, flaky bool) {
 // the parse — report_service resolves LocalPath and uploads them well after
 // this returns — so deleting them here would delete the attachments before
 // they are sent. They are small, and the OS reaps its temp directory.
-func exportAttachments(ctx context.Context, bundlePath string) (map[string][]domain.Attachment, error) {
+func exportAttachments(ctx context.Context, bundlePath string) (map[string][]exportedAttachment, error) {
 	dir, err := os.MkdirTemp("", "qf-xcresult-attachments-")
 	if err != nil {
 		return nil, err
@@ -190,16 +194,18 @@ func exportAttachments(ctx context.Context, bundlePath string) (map[string][]dom
 // attachmentsFromManifest maps the manifest onto domain attachments, reading
 // each exported file from dir.
 //
-// Two routes, chosen by what the thing is:
+// Three routes, chosen by what the thing is:
 //
 //   - An image takes the artifact route (LocalPath + ArtifactKindImage), which
 //     report_service uploads. Images are the kind that uploads BY DEFAULT, and
 //     a screenshot is the reason to read attachments at all.
+//   - A screen recording takes it too, as a video, whatever its size: videos
+//     are opt-in (--upload-artifacts=video), and a short one is no exception.
 //   - Anything else small is inlined as base64. Calling it a trace would make
 //     it opt-in, so a plain text attachment would silently vanish for everyone
 //     who never passed --upload-artifacts. Past the size limits it becomes a
 //     trace after all, because a large file has no business in a report body.
-func attachmentsFromManifest(manifest []byte, dir string) (map[string][]domain.Attachment, error) {
+func attachmentsFromManifest(manifest []byte, dir string) (map[string][]exportedAttachment, error) {
 	var entries []manifestEntry
 	if err := decodeXCResultJSON(manifest, &entries); err != nil {
 		return nil, fmt.Errorf("decoding the export manifest: %w", err)
@@ -210,7 +216,7 @@ func attachmentsFromManifest(manifest []byte, dir string) (map[string][]domain.A
 		absDir = dir
 	}
 
-	byTest := make(map[string][]domain.Attachment, len(entries))
+	byTest := make(map[string][]exportedAttachment, len(entries))
 	var inlined int64
 	for _, e := range entries {
 		for _, a := range e.Attachments {
@@ -232,11 +238,17 @@ func attachmentsFromManifest(manifest []byte, dir string) (map[string][]domain.A
 			if att.Name == "" {
 				att.Name = a.ExportedFileName
 			}
+			if name := []rune(att.Name); len(name) > maxAttachmentName {
+				att.Name = string(name[:maxAttachmentName])
+			}
 
 			switch {
 			case strings.HasPrefix(att.MimeType, "image/"):
 				att.LocalPath = path
 				att.ArtifactKind = domain.ArtifactKindImage
+			case strings.HasPrefix(att.MimeType, "video/"):
+				att.LocalPath = path
+				att.ArtifactKind = domain.ArtifactKindVideo
 			case info.Size() <= base.MaxInlineAttachmentBytes && inlined+info.Size() <= base.MaxInlineTotalBytes:
 				content, err := os.ReadFile(path)
 				if err != nil {
@@ -249,7 +261,11 @@ func attachmentsFromManifest(manifest []byte, dir string) (map[string][]domain.A
 				att.ArtifactKind = domain.ArtifactKindTrace
 			}
 
-			byTest[e.TestIdentifier] = append(byTest[e.TestIdentifier], att)
+			exported := exportedAttachment{att, a.IsAssociatedWithFailure}
+			byTest[e.TestIdentifier] = append(byTest[e.TestIdentifier], exported)
+			if e.TestURL != "" {
+				byTest[e.TestURL] = append(byTest[e.TestURL], exported)
+			}
 		}
 	}
 	return byTest, nil
@@ -273,6 +289,8 @@ func cleanAttachmentName(name string) string {
 	}
 	return m[1] + m[2]
 }
+
+const mimeUnknown = "application/octet-stream"
 
 // mimeTypeForFile maps the exported extension. Deliberately a small explicit
 // table rather than mime.TypeByExtension, whose answers depend on the host's
@@ -299,6 +317,6 @@ func mimeTypeForFile(path string) string {
 	case ".xml":
 		return "application/xml"
 	default:
-		return "application/octet-stream"
+		return mimeUnknown
 	}
 }

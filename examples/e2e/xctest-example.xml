@@ -13,7 +13,7 @@ XCTAssertionFailure: Expected element 'FaceID prompt' to appear within 2s
     </testcase>
   </testsuite>
   <testsuite name="ProfileViewControllerTests" tests="2" failures="0" errors="0" skipped="1" time="4.680" timestamp="2024-01-15T11:00:05">
-    <testcase classname="ProfileViewControllerTests" name="testProfileImageUpload" time="3.120">
+    <testcase classname="ProfileViewControllerTests" name="testProfileImageUpload" time="3.120" flaky="true">
     </testcase>
     <testcase classname="ProfileViewControllerTests" name="testProfileEditingDisabledForGuest" time="0.0">
       <skipped message="Requires guest account setup"/>

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"qualflare-cli/internal/adapters/parsers/shared/junitxml"
 	"qualflare-cli/internal/core/domain"
@@ -32,6 +34,12 @@ func (p *Parser) SupportedFileExtensions() []string { return []string{".xml", ".
 // path is available, since it can also recognize a .xcresult bundle.
 func (p *Parser) Parse(reader io.Reader) (*domain.Suite, error) {
 	return junitxml.Parse(reader, domain.FrameworkXCTest)
+}
+
+// IsResultBundle reports whether path names an Xcode result bundle. Only the
+// name is read: Xcode always gives a bundle this extension.
+func IsResultBundle(path string) bool {
+	return strings.EqualFold(filepath.Ext(filepath.Clean(path)), ".xcresult")
 }
 
 // ParsePath implements ports.PathAwareParser. A regular file is parsed

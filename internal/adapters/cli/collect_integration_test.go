@@ -197,3 +197,47 @@ func TestRunCollect_DirectoryMergePreservesShardIndexAndResolvesVideo(t *testing
 		t.Errorf("case-0 expected no attachments, got %+v", case0.Attachments)
 	}
 }
+
+// `qf collect X.xcresult` end to end: the folder reaches the XCTest parser,
+// detected without --format whatever else its name contains (QF-206).
+func TestRunCollect_ResultBundle(t *testing.T) {
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  *"test-results tests "*) echo '{"testNodes":[{"nodeType":"Test Case","nodeIdentifier":"CartTests/testPay()","result":"Passed"}]}' ;;
+  *"test-results activities "*) echo '{"testRuns":[{"activities":[{"title":"Open the cart"}]}]}' ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "xcrun"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", t.TempDir())
+
+	// "zap" alone would select the OWASP ZAP parser.
+	bundle := filepath.Join(t.TempDir(), "ZapierUITests.xcresult")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	sender := &collectIntegrationSender{}
+	cfg := config.DefaultConfig()
+	cfg.APIKey = "qf_token"
+	cfg.Quiet = true
+	c := NewCLI(services.NewReportService(factory.NewParserFactory(), sender, cfg), cfg, nil, nil, nil)
+	if err := c.runCollect(context.Background(), []string{bundle}, baseOpts()); err != nil {
+		t.Fatalf("runCollect() = %v", err)
+	}
+
+	if len(sender.sendReportCalls) != 1 {
+		t.Fatalf("SendReport called %d times, want 1", len(sender.sendReportCalls))
+	}
+	launch := sender.sendReportCalls[0]
+	if launch.Framework != string(domain.FrameworkXCTest) {
+		t.Errorf("framework = %q, want xctest", launch.Framework)
+	}
+	if len(launch.Suites) != 1 || len(launch.Suites[0].Cases) != 1 || len(launch.Suites[0].Cases[0].Steps) != 1 {
+		t.Fatalf("suites = %+v, want one test with one step", launch.Suites)
+	}
+}
