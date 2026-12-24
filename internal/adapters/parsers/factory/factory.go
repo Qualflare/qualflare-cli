@@ -185,6 +185,12 @@ func (f *ParserFactory) DetectFramework(filename string) (domain.Framework, erro
 		return domain.FrameworkAllure, nil
 	}
 
+	// Ahead of the name rules: a bundle is named after the app or scheme, which
+	// may contain a tool's name ("ZapierUITests.xcresult" is not a ZAP report).
+	if xctest.IsResultBundle(filename) {
+		return domain.FrameworkXCTest, nil
+	}
+
 	// Try to detect based on filename patterns
 	switch {
 	// CTRF is an interchange format, so files are routinely named after BOTH the

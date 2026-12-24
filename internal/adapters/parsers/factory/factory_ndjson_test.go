@@ -167,7 +167,11 @@ func TestDetectFramework_FlutterNameDoesNotShadowBundles(t *testing.T) {
 	f := NewParserFactory()
 	for name, want := range map[string]domain.Framework{
 		"flutter_ios.xcresult": domain.FrameworkXCTest,
-		"flutter-results.json": domain.FrameworkFlutter,
+		// The extension decides, not a tool's name inside an app's name.
+		"ZapierUITests.xcresult":        domain.FrameworkXCTest,
+		"build/PlaywrightApp.xcresult/": domain.FrameworkXCTest,
+		"SonarApp.XCRESULT":             domain.FrameworkXCTest,
+		"flutter-results.json":          domain.FrameworkFlutter,
 	} {
 		got, err := f.DetectFramework(name)
 		if err != nil || got != want {

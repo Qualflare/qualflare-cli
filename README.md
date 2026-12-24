@@ -320,6 +320,34 @@ qf myapp collect flutter-results.json --platform android   # or ios
 
 Widget, unit and `integration_test` results are uploaded with their failure messages, per-attempt retries and `print` output.
 
+### XCTest and XCUITest
+
+On a Mac with Xcode 16 or later, collect the result bundle itself:
+
+```bash
+xcodebuild test -scheme MyApp -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -resultBundlePath TestResults.xcresult
+qf myapp collect TestResults.xcresult --platform ios
+```
+
+Each test is uploaded with its failure messages, activities as steps, attachments, and one
+attempt per retry; a test that failed and then passed is marked flaky. Steps are those of the
+attempt that decided the result. A test keeps at most 50 attachments, those recorded with a
+failure first. Screen recordings are videos, so they need `--upload-artifacts=video`.
+
+Reading a bundle needs `xcresulttool`, which only Xcode has. To upload from another machine,
+convert the bundle to JUnit XML on the Mac that ran the tests, for example with
+[xcresultparser](https://github.com/a7ex/xcresultparser). The XML holds less than the bundle:
+no steps or attachments, only the first failure of a test, and not every Swift Testing test:
+
+```bash
+xcresultparser -o junit TestResults.xcresult > junit.xml
+qf myapp collect junit.xml --format xctest --platform ios
+```
+
+Use one of the two for a project: they name suites and tests differently, so switching starts
+a new history for each test.
+
 ### Framework artifacts on disk
 
 Some frameworks write screenshots, videos and logs to a directory rather than

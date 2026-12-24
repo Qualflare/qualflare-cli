@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"qualflare-cli/internal/adapters/artifacts"
+	"qualflare-cli/internal/adapters/parsers/e2e/xctest"
 	"qualflare-cli/internal/adapters/parsers/generic/allure"
 	"qualflare-cli/internal/auth"
 	"qualflare-cli/internal/config"
@@ -329,6 +330,7 @@ func (c *CLI) createCollectCommand() *cobra.Command {
 		Long: `Parse test result files and send them to the Qualflare API.
 
 Files can be specified as arguments, using glob patterns, or as a directory.
+An Xcode .xcresult bundle is read directly on a Mac with Xcode 16 or later.
 The format is auto-detected if not specified.
 
 ` + exitCodeHelp() + `
@@ -348,6 +350,9 @@ uploaded, a --dry-run included, unless --allow-empty is given.`,
   # report in a directory — this is what @qualflare/cypress and
   # @qualflare/cucumberjs's outputDir produces
   qf my-app collect ./qualflare-results
+
+  # Collect an Xcode result bundle, with its steps, retries and screenshots
+  qf my-app collect TestResults.xcresult --platform ios
 
   # Dry run (parse and show what would be sent)
   qf my-app collect results.xml --dry-run
@@ -517,6 +522,12 @@ func expandDirectories(paths []string) ([]string, error) {
 		// *-result.json, so attempts can only be grouped with every file in view.
 		// Passed through whole to the Allure PathAwareParser.
 		if allure.IsResultsDir(p) {
+			out = append(out, p)
+			continue
+		}
+		// So is an Xcode result bundle: a folder to the file system, one report
+		// to the XCTest PathAwareParser, and with no .json report inside.
+		if xctest.IsResultBundle(p) {
 			out = append(out, p)
 			continue
 		}
