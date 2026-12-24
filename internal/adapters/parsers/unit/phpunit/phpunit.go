@@ -16,6 +16,7 @@ type Parser struct{}
 // PHPUnit XML structures (similar to JUnit but with some differences)
 type TestSuites struct {
 	XMLName    xml.Name    `xml:"testsuites"`
+	TestCases  []TestCase  `xml:"testcase"` // Cases outside any suite (QF-255)
 	TestSuites []TestSuite `xml:"testsuite"`
 }
 
@@ -93,6 +94,14 @@ func (p *Parser) Parse(reader io.Reader) (*domain.Suite, error) {
 		Category:  domain.FrameworkPHPUnit.GetCategory(),
 		Timestamp: time.Now().UTC(),
 		Cases:     make([]domain.Case, 0),
+	}
+
+	// Cases outside any suite have no suite time to add, so their own is summed.
+	p.processSuites([]TestSuite{{TestCases: testSuites.TestCases}}, suite)
+	for _, tc := range testSuites.TestCases {
+		if duration, err := base.ParseDuration(tc.Time); err == nil {
+			suite.Duration += duration
+		}
 	}
 
 	// Process all test suites recursively

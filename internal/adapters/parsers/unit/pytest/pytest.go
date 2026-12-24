@@ -24,9 +24,11 @@ type Parser struct{}
 // at all. Every test in this package used a hand-written bare-root fixture,
 // which is why it went unnoticed.
 type TestSuites struct {
-	XMLName    xml.Name    `xml:"testsuites"`
-	Name       string      `xml:"name,attr"`
-	Time       string      `xml:"time,attr"`
+	XMLName xml.Name `xml:"testsuites"`
+	Name    string   `xml:"name,attr"`
+	Time    string   `xml:"time,attr"`
+	// Cases outside any <testsuite>, which merged reports can hold (QF-255).
+	TestCases  []TestCase  `xml:"testcase"`
 	TestSuites []TestSuite `xml:"testsuite"`
 }
 
@@ -141,9 +143,15 @@ func (p *Parser) Parse(reader io.Reader) (*domain.Suite, error) {
 				total += d
 			}
 		}
+		for i := range root.TestCases {
+			if d, terr := base.ParseDuration(root.TestCases[i].Time); terr == nil {
+				total += d
+			}
+		}
 		suite.Duration = total
 	}
 
+	p.collect(&TestSuite{TestCases: root.TestCases}, suite)
 	for i := range root.TestSuites {
 		p.collect(&root.TestSuites[i], suite)
 	}
