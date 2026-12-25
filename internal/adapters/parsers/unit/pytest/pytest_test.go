@@ -519,3 +519,24 @@ func TestPytestParser_CountsLinesFromOne(t *testing.T) {
 		})
 	}
 }
+
+// Any JUnit XML that mentions pytest comes here, and --format python takes
+// whatever file it is given. PHPUnit and unittest-xml-reporting count lines from
+// 1; each puts an attribute on <testcase> that pytest never writes (QF-327).
+func TestPytestParser_KeepsTheLinesOfOtherTools(t *testing.T) {
+	tests := []struct{ name, testcase string }{
+		{"PHPUnit", `<testcase name="testImport" class="Tests\PytestImportTest" classname="Tests.PytestImportTest" file="/app/tests/PytestImportTest.php" line="12" assertions="3" time="0.2"/>`},
+		{"unittest-xml-reporting", `<testcase classname="test_unit.T" name="test_a" time="0.001" timestamp="2026-12-25T22:30:00" file="test_unit.py" line="12"/>`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			suite, err := New().Parse(strings.NewReader(`<testsuites><testsuite name="s">` + tt.testcase + `</testsuite></testsuites>`))
+			if err != nil {
+				t.Fatalf("parse error: %v", err)
+			}
+			if got := suite.Cases[0].Properties["line"]; got != "12" {
+				t.Errorf("line = %q, want 12", got)
+			}
+		})
+	}
+}
