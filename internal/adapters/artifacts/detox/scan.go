@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"qualflare-cli/internal/adapters/reportdir"
 	"qualflare-cli/internal/core/domain"
 )
 
@@ -303,12 +304,15 @@ func attachmentsIn(dir string, invocation int) ([]domain.Attachment, error) {
 			name = fmt.Sprintf("%s (attempt %d)", name, invocation)
 		}
 		kind, mime := kindForArtifact(e.Name())
-		atts = append(atts, domain.Attachment{
-			Name:         name,
-			MimeType:     mime,
-			LocalPath:    filepath.Join(abs, e.Name()),
-			ArtifactKind: kind,
-		})
+		att := domain.Attachment{Name: name, MimeType: mime, ArtifactKind: kind}
+		// The folder checked against is the run's, which holds every test's.
+		rel := filepath.Join(filepath.Base(abs), e.Name())
+		if path, err := reportdir.Resolve(rel, filepath.Dir(abs)); err != nil {
+			att.SkippedPath, att.SkipReason = rel, err.Error()
+		} else {
+			att.LocalPath = path
+		}
+		atts = append(atts, att)
 	}
 	return atts, nil
 }

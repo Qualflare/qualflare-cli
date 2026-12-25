@@ -157,6 +157,17 @@ A skipped artifact is left out of the launch entirely rather than uploaded as an
 gated run shows no unopenable placeholders. An artifact that was asked for but *failed* to upload is
 different — it stays, so the failure is visible rather than hidden.
 
+`collect` uploads only the files that are inside the report's own folder, or a folder below it. A
+path in a `qualflare-json` report, an Allure attachment or a file under `--artifacts-dir` that leads
+anywhere else, also through a symbolic link, is not uploaded, and `collect` says so:
+
+```
+skipping image attachment "screenshot" ("../shot.png"): it is outside the report's folder
+```
+
+The `@qualflare/*` reporters already write their files there. Keep the report and its files
+together when you move them between CI jobs.
+
 A full storage is different again. The server refuses a file that no longer fits and still saves
 the results, so `collect` stops asking for files of that size or larger, keeps uploading smaller
 ones that still fit, sends the results, and says once what was left out. The text after the count
