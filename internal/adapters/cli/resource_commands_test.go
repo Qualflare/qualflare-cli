@@ -309,6 +309,50 @@ func TestResourceDetailCommands_Paths(t *testing.T) {
 	}
 }
 
+func TestLaunchFailures_BuildsRequest(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		wantPath string
+		wantPage string
+	}{
+		{"first page", []string{"failures", "42"}, apiV1 + "/launch/42/failures", ""},
+		{"a later page", []string{"failures", "42", "--page", "3"}, apiV1 + "/launch/42/failures", "3"},
+		{"escapes the number", []string{"failures", "../../x"}, apiV1 + "/launch/..%2F..%2Fx/failures", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, api := newAPICLI(t)
+			if err := run(t, c.createLaunchCommand(), tt.args...); err != nil {
+				t.Fatalf("launch %v = %v", tt.args, err)
+			}
+			if api.path != tt.wantPath {
+				t.Errorf("path = %q, want %q", api.path, tt.wantPath)
+			}
+			if got := api.params.Get("page"); got != tt.wantPage {
+				t.Errorf("page = %q, want %q", got, tt.wantPage)
+			}
+		})
+	}
+}
+
+func TestLaunchFailures_RefusesBadArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"failures"},
+		{"failures", "42", "43"},
+		{"failures", "42", "--page", "0"},
+		{"failures", "42", "--page", "1001"},
+	} {
+		c, api := newAPICLI(t)
+		if err := run(t, c.createLaunchCommand(), args...); err == nil {
+			t.Errorf("launch %v = nil, want an error", args)
+		}
+		if api.calls != 0 {
+			t.Errorf("launch %v sent %d requests, want 0", args, api.calls)
+		}
+	}
+}
+
 func TestOverview_DefaultsToSevenDays(t *testing.T) {
 	c, api := newAPICLI(t)
 

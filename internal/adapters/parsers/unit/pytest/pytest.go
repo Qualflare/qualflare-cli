@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"io"
+	"strconv"
 	"time"
 
 	"qualflare-cli/internal/adapters/parsers/base"
@@ -62,6 +63,8 @@ type TestCase struct {
 	File       string     `xml:"file,attr"`
 	Line       string     `xml:"line,attr"`
 	Time       string     `xml:"time,attr"`
+	Assertions *string    `xml:"assertions,attr"` // written by PHPUnit, not by pytest
+	Timestamp  *string    `xml:"timestamp,attr"`  // written by unittest-xml-reporting, not by pytest
 	Failure    *Failure   `xml:"failure,omitempty"`
 	Error      *Error     `xml:"error,omitempty"`
 	Skipped    *Skipped   `xml:"skipped,omitempty"`
@@ -266,8 +269,8 @@ func (p *Parser) convertTestCase(tc TestCase) domain.Case {
 	if tc.File != "" {
 		testCase.Properties["file"] = tc.File
 	}
-	if tc.Line != "" {
-		testCase.Properties["line"] = tc.Line
+	if line, ok := tc.lineFromOne(); ok {
+		testCase.Properties["line"] = strconv.Itoa(line)
 	}
 
 	// Determine status
@@ -303,6 +306,20 @@ func (p *Parser) convertTestCase(tc TestCase) domain.Case {
 	}
 
 	return testCase
+}
+
+// lineFromOne returns the line the test is on, counted from 1 as editors do.
+// pytest counts from 0. Reports of other tools reach this parser too, and those
+// count from 1.
+func (tc TestCase) lineFromOne() (int, bool) {
+	line, err := strconv.Atoi(tc.Line)
+	if err != nil {
+		return 0, false
+	}
+	if tc.Assertions == nil && tc.Timestamp == nil {
+		line++
+	}
+	return line, line >= 1
 }
 
 // isSameTest reports whether two <testcase> elements identify the same test.

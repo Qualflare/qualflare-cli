@@ -28,7 +28,7 @@ import (
 // needs a release note and a change in those repos, not just a test update.
 //
 // The fixtures in testdata/contract follow the api-service response structs
-// (public/api/responses/paging.go, overview.go). Other repos copy them into
+// (public/api/responses/paging.go, overview.go, launch_failure.go). Other repos copy them into
 // their own tests; TestContract_FixtureShapes keeps their shape honest.
 
 const contractDir = "testdata/contract"
@@ -517,8 +517,9 @@ func (f *fixtureServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// TestContract_TernArgv runs each command line Tern issues and checks the
-// request it becomes and that stdout is the served JSON, unchanged.
+// TestContract_TernArgv runs each command line Tern and the qualflare-ai skills
+// issue and checks the request it becomes and that stdout is the served JSON,
+// unchanged.
 func TestContract_TernArgv(t *testing.T) {
 	cases := []struct {
 		args    []string
@@ -530,6 +531,8 @@ func TestContract_TernArgv(t *testing.T) {
 		{[]string{"launches", "list"}, "/api/v1/launches", "", "launches-list.json"},
 		{[]string{"launches", "list", "--page", "2"}, "/api/v1/launches", "page=2", "launches-list.json"},
 		{[]string{"overview", "--days", "28"}, "/api/v1/overview", "days=28", "overview.json"},
+		{[]string{"launch", "failures", "42"}, "/api/v1/launch/42/failures", "", "launch-failures.json"},
+		{[]string{"launch", "failures", "42", "--page", "2"}, "/api/v1/launch/42/failures", "page=2", "launch-failures.json"},
 	}
 	for _, tt := range cases {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -602,7 +605,7 @@ var isoDay = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 // TestContract_FixtureShapes checks the fixtures against the api-service
 // response shapes Tern decodes. A fixture edit that would break Tern fails here.
 func TestContract_FixtureShapes(t *testing.T) {
-	for _, name := range []string{"launches-list.json", "clusters-list.json"} {
+	for _, name := range []string{"launches-list.json", "clusters-list.json", "launch-failures.json"} {
 		t.Run(name, func(t *testing.T) {
 			doc := decodeJSON(t, name, readFixture(t, name))
 			wantKeys(t, name, doc, "items", "paging")
@@ -613,6 +616,20 @@ func TestContract_FixtureShapes(t *testing.T) {
 			wantKeys(t, name+" paging", obj["paging"], "page", "pages", "perPage", "totalItems")
 		})
 	}
+
+	// file and line are absent when the report recorded none, so the fixture
+	// holds one failure with them and one without.
+	t.Run("launch-failures.json items", func(t *testing.T) {
+		doc := decodeJSON(t, "launch-failures.json", readFixture(t, "launch-failures.json"))
+		items := wantArray(t, "items", doc.(map[string]any)["items"])
+		if len(items) != 2 {
+			t.Fatalf("got %d items, want 2", len(items))
+		}
+		always := []string{"caseSeq", "caseRunSeq", "suiteName", "caseName", "tags", "status",
+			"isFlaky", "retryCount", "error", "errorTruncated"}
+		wantKeys(t, "items[0]", items[0], append([]string{"file", "line"}, always...)...)
+		wantKeys(t, "items[1]", items[1], always...)
+	})
 
 	t.Run("overview.json", func(t *testing.T) {
 		doc := decodeJSON(t, "overview.json", readFixture(t, "overview.json"))

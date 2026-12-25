@@ -1,6 +1,7 @@
 package jest
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -166,5 +167,40 @@ func TestJestParser_MissingStartTime(t *testing.T) {
 
 	if suite.Timestamp.Year() < 2000 {
 		t.Errorf("BUG-37: expected a real timestamp, got epoch-ish %v", suite.Timestamp)
+	}
+}
+
+// Jest and Vitest report a test's place in its file only when asked to
+// (--testLocationInResults, --includeTaskLocation), but always name the file.
+// A reader of the uploaded failure needs the file either way (QF-327).
+func TestJestParser_AlwaysSendsTheFile(t *testing.T) {
+	suite, err := New().Parse(strings.NewReader(`{
+        "success": false,
+        "startTime": 1700000000000,
+        "testResults": [
+            {"name": "/repo/src/a.test.js", "status": "failed", "assertionResults": [
+                {"fullName": "box adds", "title": "adds", "status": "failed", "failureMessages": ["boom"], "location": null},
+                {"fullName": "box subtracts", "title": "subtracts", "status": "passed", "location": {"line": 3, "column": 5}}
+            ]},
+            {"name": "/repo/src/broken.test.js", "status": "failed", "message": "Cannot find module", "assertionResults": []},
+            {"assertionResults": [{"fullName": "no file", "title": "no file", "status": "passed"}]}
+        ]
+    }`))
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	want := []map[string]string{
+		{"file": "/repo/src/a.test.js"},
+		{"file": "/repo/src/a.test.js", "line": "3"},
+		{"file": "/repo/src/broken.test.js"},
+		nil,
+	}
+	if len(suite.Cases) != len(want) {
+		t.Fatalf("got %d cases, want %d", len(suite.Cases), len(want))
+	}
+	for i, w := range want {
+		if got := suite.Cases[i].Properties; !reflect.DeepEqual(got, w) {
+			t.Errorf("case %q properties = %v, want %v", suite.Cases[i].Name, got, w)
+		}
 	}
 }

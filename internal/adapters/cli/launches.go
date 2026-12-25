@@ -54,14 +54,39 @@ func (c *CLI) createLaunchesCommand() *cobra.Command {
 func (c *CLI) createLaunchCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "launch",
-		Short: "Get launch details",
-		Long:  "Get details for a specific test launch.",
+		Short: "Get launch details and failed tests",
+		Long:  "Get details for a specific test launch, or the tests that failed in it.",
 		Example: `  # Get launch by sequence number
-  qf <id> launch get 10`,
+  qf <id> launch get 10
+
+  # List the tests that failed in it, with their file and error
+  qf <id> launch failures 10`,
 	}
 
 	getCmd := c.newDetailCommand("get <seq>", "Get a launch by sequence number", apiV1+"/launch/%s")
 
-	cmd.AddCommand(getCmd)
+	cmd.AddCommand(getCmd, c.createLaunchFailuresCommand())
+	return cmd
+}
+
+// createLaunchFailuresCommand lists the failed tests of one launch. It is not a
+// newListCommand: the server keeps one fixed order, so there is nothing to sort by.
+func (c *CLI) createLaunchFailuresCommand() *cobra.Command {
+	var page int
+	cmd := &cobra.Command{
+		Use:   "failures <seq>",
+		Short: "List the failed tests of a launch and why they failed",
+		Long: "List the tests of a launch that ended as failed, error, timeout or aborted, 20 per page, flaky ones last.\n" +
+			"Each has its suite, name, tags and error, and its file and line when the report recorded them.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			params := url.Values{}
+			if err := addPagination(params, page, cmd.Flags().Changed("page")); err != nil {
+				return err
+			}
+			return c.fetchAndPrint(fmt.Sprintf(apiV1+"/launch/%s/failures", pathArg(args[0])), params)
+		},
+	}
+	cmd.Flags().IntVar(&page, "page", 0, "Page number")
 	return cmd
 }

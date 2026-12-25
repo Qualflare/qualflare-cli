@@ -3,6 +3,7 @@ package jest
 import (
 	"encoding/json"
 	"io"
+	"strconv"
 	"time"
 
 	"qualflare-cli/internal/adapters/parsers/base"
@@ -101,12 +102,13 @@ func (p *Parser) Parse(reader io.Reader) (*domain.Suite, error) {
 		if len(testResult.AssertionResults) == 0 &&
 			(testResult.Status == "failed" || testResult.Status == "error") {
 			suite.Cases = append(suite.Cases, domain.Case{
-				ID:        testResult.Name,
-				Name:      testResult.Name,
-				ClassName: testResult.Name,
-				Status:    domain.StatusFailed,
-				Duration:  suiteDuration,
-				Error:     domain.FormatError(testResult.Message, "", ""),
+				ID:         testResult.Name,
+				Name:       testResult.Name,
+				ClassName:  testResult.Name,
+				Status:     domain.StatusFailed,
+				Duration:   suiteDuration,
+				Error:      domain.FormatError(testResult.Message, "", ""),
+				Properties: sourceProperties(testResult.Name, nil),
 			})
 		}
 	}
@@ -171,14 +173,23 @@ func (p *Parser) convertAssertion(assertion Assertion, fileName string) domain.C
 		testCase.Tags = assertion.AncestorTitles
 	}
 
-	// Add location as property
-	if assertion.Location != nil {
-		testCase.Properties = map[string]string{
-			"file": fileName,
-		}
-	}
+	testCase.Properties = sourceProperties(fileName, assertion.Location)
 
 	return testCase
+}
+
+// sourceProperties says where a test is written. Jest and Vitest always name the
+// file, but give the place in it only when run with --testLocationInResults or
+// --includeTaskLocation (QF-327).
+func sourceProperties(file string, location *Location) map[string]string {
+	if file == "" {
+		return nil
+	}
+	properties := map[string]string{"file": file}
+	if location != nil && location.Line > 0 {
+		properties["line"] = strconv.Itoa(location.Line)
+	}
+	return properties
 }
 
 // GetFramework returns the framework type

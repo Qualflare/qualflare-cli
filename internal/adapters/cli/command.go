@@ -95,7 +95,7 @@ Project-scoped commands (run as ` + "`qf <identifier> <command>`" + `):
   suites / suite         List and view test suites
   cases / case           List and view test cases and steps
   plans / plan           List and view test plans
-  launches / launch      List and view test launches
+  launches / launch      List and view test launches and their failed tests
   defects / defect       List and view defects
   clusters / cluster     List and view failure clusters
   milestones / milestone List and view milestones
