@@ -1,0 +1,39 @@
+{
+  "items": [
+    {
+      "caseSeq": 318,
+      "caseRunSeq": 90412,
+      "suiteName": "Checkout",
+      "caseName": "applies the discount",
+      "tags": [
+        "Cart",
+        "coupon"
+      ],
+      "file": "src/cart.test.ts",
+      "line": 48,
+      "status": "failed",
+      "isFlaky": false,
+      "retryCount": 1,
+      "error": "expected 90, received 100",
+      "errorTruncated": false
+    },
+    {
+      "caseSeq": 327,
+      "caseRunSeq": 90431,
+      "suiteName": "Sign-in",
+      "caseName": "keeps the session",
+      "tags": [],
+      "status": "timeout",
+      "isFlaky": true,
+      "retryCount": 0,
+      "error": "",
+      "errorTruncated": false
+    }
+  ],
+  "paging": {
+    "page": 1,
+    "pages": 1,
+    "perPage": 20,
+    "totalItems": 2
+  }
+}

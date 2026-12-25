@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"io"
+	"strconv"
 	"time"
 
 	"qualflare-cli/internal/adapters/parsers/base"
@@ -266,8 +267,9 @@ func (p *Parser) convertTestCase(tc TestCase) domain.Case {
 	if tc.File != "" {
 		testCase.Properties["file"] = tc.File
 	}
-	if tc.Line != "" {
-		testCase.Properties["line"] = tc.Line
+	// pytest counts lines from 0 here, editors and every other report from 1.
+	if line, err := strconv.Atoi(tc.Line); err == nil && line >= 0 {
+		testCase.Properties["line"] = strconv.Itoa(line + 1)
 	}
 
 	// Determine status

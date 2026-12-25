@@ -485,3 +485,37 @@ func TestPytestParser_KeepsCasesOutsideATestsuite(t *testing.T) {
 		t.Errorf("name = %q, want %q", suite.Name, "pytest")
 	}
 }
+
+// pytest counts lines from 0 in the xunit1 report, the only one that has them:
+// pytest 9.2.0 writes line="3" for a test on line 4 of its file (QF-327).
+func TestPytestParser_CountsLinesFromOne(t *testing.T) {
+	tests := []struct {
+		name string
+		attr string
+		want string
+		has  bool
+	}{
+		{"a line", ` line="3"`, "4", true},
+		{"the first line", ` line="0"`, "1", true},
+		{"no line", ``, "", false},
+		{"not a number", ` line="abc"`, "", false},
+		{"below the first line", ` line="-1"`, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			suite, err := New().Parse(strings.NewReader(
+				`<testsuites><testsuite name="pytest"><testcase classname="test_lines" name="test_plain" file="test_lines.py"` +
+					tt.attr + ` time="0.1"/></testsuite></testsuites>`))
+			if err != nil {
+				t.Fatalf("parse error: %v", err)
+			}
+			got, has := suite.Cases[0].Properties["line"]
+			if got != tt.want || has != tt.has {
+				t.Errorf("line = %q (set: %v), want %q (set: %v)", got, has, tt.want, tt.has)
+			}
+			if file := suite.Cases[0].Properties["file"]; file != "test_lines.py" {
+				t.Errorf("file = %q, want test_lines.py", file)
+			}
+		})
+	}
+}

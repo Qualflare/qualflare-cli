@@ -204,9 +204,13 @@ qf myapp suites list
 qf myapp cases list --suite 5
 qf myapp plans list
 qf myapp launches list --milestone 3
+qf myapp launch failures 12
 qf myapp defects list --severity critical,high
 qf myapp overview --days 28
 ```
+
+`launch failures 12` lists the tests that failed in launch 12: the suite, name, tags and error of each,
+and its file and line when the report recorded them.
 
 Run `qf myapp <command> --help` for pagination, filtering, and sorting options.
 
@@ -276,6 +280,7 @@ subscription, a rejected report, network errors and server errors.
 | `qf <id> collect [files...]` | Parse and upload test results |
 | `qf <id> validate [files...]` | Parse and validate without uploading |
 | `qf <id> suites\|cases\|plans\|launches\|defects\|clusters\|milestones ...` | Read project data |
+| `qf <id> launch failures <seq> [--page N]` | The failed tests of one launch and why they failed, 20 per page |
 | `qf <id> overview [--days 7\|28]` | The dashboard's six numbers (success rate, flake rate, launch p90, automation, defects opened, launches) with their change and daily values |
 
 Run `qf <command> --help` for flags and examples.
