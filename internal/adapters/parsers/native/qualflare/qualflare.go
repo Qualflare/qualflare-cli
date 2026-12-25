@@ -320,17 +320,6 @@ func buildSuite(collect Collect, sourceDir string) (*domain.Suite, error) {
 	return suite, nil
 }
 
-// resolveArtifactPath makes a report-relative artifact path absolute against
-// the directory the report file itself came from. sourceDir is empty when Parse
-// was called with a bare io.Reader (tests, and the non-ParsePath entry point),
-// in which case the path is left exactly as written.
-func resolveArtifactPath(rel, sourceDir string) string {
-	if sourceDir == "" {
-		return rel
-	}
-	return filepath.Join(sourceDir, rel)
-}
-
 func convertCase(c Case, suiteName string, sourceDir string) domain.Case {
 	testCase := domain.Case{
 		ID:         c.ID,
@@ -358,12 +347,20 @@ func convertCase(c Case, suiteName string, sourceDir string) domain.Case {
 		// A trace and a video are mutually exclusive on one attachment; if a
 		// report somehow carries both, the video wins, matching the field that
 		// has existed longer.
-		if rel, kind := a.LocalVideoPath, domain.ArtifactKindVideo; rel != "" {
-			attachment.LocalPath, attachment.ArtifactKind = resolveArtifactPath(rel, sourceDir), kind
-		} else if rel, kind := a.LocalTracePath, domain.ArtifactKindTrace; rel != "" {
-			attachment.LocalPath, attachment.ArtifactKind = resolveArtifactPath(rel, sourceDir), kind
-		} else if rel, kind := a.LocalImagePath, domain.ArtifactKindImage; rel != "" {
-			attachment.LocalPath, attachment.ArtifactKind = resolveArtifactPath(rel, sourceDir), kind
+		rel, kind := a.LocalVideoPath, domain.ArtifactKindVideo
+		if rel == "" {
+			rel, kind = a.LocalTracePath, domain.ArtifactKindTrace
+		}
+		if rel == "" {
+			rel, kind = a.LocalImagePath, domain.ArtifactKindImage
+		}
+		if rel != "" {
+			attachment.ArtifactKind = kind
+			if path, err := resolveArtifactPath(rel, sourceDir); err != nil {
+				attachment.SkippedPath, attachment.SkipReason = rel, err.Error()
+			} else {
+				attachment.LocalPath = path
+			}
 		}
 		testCase.Attachments = append(testCase.Attachments, attachment)
 	}

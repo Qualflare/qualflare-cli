@@ -354,15 +354,32 @@ func (s *ReportService) resolveArtifacts(ctx context.Context, launch *domain.Lau
 			kept := attachments[:0]
 
 			for k := range attachments {
-				if attachments[k].LocalPath == "" {
+				if attachments[k].LocalPath == "" && attachments[k].SkipReason == "" {
 					kept = append(kept, attachments[k])
 					continue
 				}
 
 				kind := attachments[k].ArtifactKind
+				// A skipped file that would have travelled inline has no kind.
+				// Without its content there is nothing to send.
+				if kind == "" && attachments[k].SkipReason != "" {
+					fmt.Fprintf(s.warnWriter(), "skipping attachment %q (%q): %s\n",
+						attachments[k].Name, attachments[k].SkippedPath, attachments[k].SkipReason)
+					continue
+				}
 				if !s.config.IsArtifactUploadEnabled(kind) {
 					// Dropped, not kept — see the placeholder note above.
 					skipped[kind]++
+					continue
+				}
+
+				if reason := attachments[k].SkipReason; reason != "" {
+					fmt.Fprintf(s.warnWriter(), "skipping %s attachment %q (%q): %s\n",
+						kind, attachments[k].Name, attachments[k].SkippedPath, reason)
+					attachments[k].SkippedPath = ""
+					attachments[k].SkipReason = ""
+					attachments[k].ArtifactKind = ""
+					kept = append(kept, attachments[k])
 					continue
 				}
 

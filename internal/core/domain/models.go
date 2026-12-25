@@ -540,7 +540,7 @@ type Attachment struct {
 	// directly.
 	StorageKey string `json:"storageKey,omitempty"`
 	FileSize   int64  `json:"fileSize,omitempty"`
-	// LocalPath is set by the qualflare-native parser only (see
+	// LocalPath is set by the parsers and --artifacts-dir (for example
 	// internal/adapters/parsers/native/qualflare) when a report file
 	// references a heavy artifact it hasn't uploaded itself — an absolute
 	// path, resolved at parse time relative to that source file's own
@@ -552,6 +552,11 @@ type Attachment struct {
 	// each kind separately (--upload-artifacts). One of the ArtifactKind*
 	// constants; empty whenever LocalPath is empty.
 	ArtifactKind string `json:"-"`
+	// SkipReason says why a file a report names will not be uploaded, and
+	// SkippedPath is that path as the report wrote it. Set instead of
+	// LocalPath, so nothing can read the file by mistake.
+	SkippedPath string `json:"-"`
+	SkipReason  string `json:"-"`
 }
 
 // Artifact kinds carried by Attachment.ArtifactKind. These are the values

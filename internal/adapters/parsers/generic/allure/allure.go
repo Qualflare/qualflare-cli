@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"qualflare-cli/internal/adapters/reportdir"
 	"qualflare-cli/internal/core/domain"
 )
 
@@ -437,7 +438,11 @@ func resolveAttachments(atts []attachment, dir string) []domain.Attachment {
 			continue
 		}
 		att := domain.Attachment{Name: firstNonEmpty(a.Name, a.Source), MimeType: a.Type}
-		if kind := artifactKind(a.Type, a.Source); kind != "" {
+		// A source can be a link: it is read only while it stays in the folder.
+		if _, err := reportdir.Resolve(a.Source, dir); err != nil {
+			att.ArtifactKind = artifactKind(a.Type, a.Source)
+			att.SkippedPath, att.SkipReason = a.Source, err.Error()
+		} else if kind := artifactKind(a.Type, a.Source); kind != "" {
 			att.LocalPath, att.ArtifactKind = full, kind
 		} else {
 			if info.Size() > maxInlineSize {
