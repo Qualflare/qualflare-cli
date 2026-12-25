@@ -10,7 +10,7 @@
 [![Phare badge](https://img.shields.io/endpoint?url=https%3A%2F%2Fstatus.qualflare.com%2Fshield-badges%2Fstatus.json&style=flat)](https://status.qualflare.com)
 [![Phare badge](https://img.shields.io/endpoint?url=https%3A%2F%2Fstatus.qualflare.com%2Fshield-badges%2Favailability.json&style=flat)](https://status.qualflare.com)
 
-Upload test results to [Qualflare](https://qualflare.com) from any CI pipeline or local machine. Supports 24 testing frameworks with automatic format detection.
+Upload test results to [Qualflare](https://qualflare.com) from any CI pipeline or local machine. Supports 27 testing frameworks with automatic format detection.
 
 ## Installation
 
@@ -36,7 +36,7 @@ npm install -g @qualflare/cli
 docker run --rm ghcr.io/qualflare/qf version
 
 # Also on Docker Hub — pin a version for reproducible CI
-docker run --rm docker.io/qualflare/qf:0.1.10 version
+docker run --rm docker.io/qualflare/qf:0.10.0 version
 ```
 
 To collect results from a pipeline, mount your workspace and pass your token — see [CI/CD](#cicd) for the full flow.
