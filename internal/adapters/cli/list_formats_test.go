@@ -70,3 +70,37 @@ func TestPrintFormats_ListsEveryFramework(t *testing.T) {
 		}
 	}
 }
+
+// TestRootHelp_ListsEveryFramework: the list in `qf --help` is written by hand,
+// and it left out Allure after the parser was added (QF-399). It must name
+// exactly the frameworks that qf supports.
+func TestRootHelp_ListsEveryFramework(t *testing.T) {
+	c, _ := newEnvCLI(t, "")
+	_, list, found := strings.Cut(c.CreateRootCommandFor(nil).Long, "Supported frameworks:\n")
+	if !found {
+		t.Fatal("the root help has no list of supported frameworks")
+	}
+
+	listed := make(map[domain.Framework]bool)
+	for _, line := range strings.Split(list, "\n") {
+		// "  BDD:             cucumber, karate", or a continuation without a label.
+		if _, names, hasLabel := strings.Cut(line, ":"); hasLabel {
+			line = names
+		}
+		for _, name := range strings.Split(line, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				listed[domain.Framework(name)] = true
+			}
+		}
+	}
+
+	for _, fw := range domain.AllFrameworks() {
+		if !listed[fw] {
+			t.Errorf("qf --help does not list framework %q", fw)
+		}
+		delete(listed, fw)
+	}
+	for name := range listed {
+		t.Errorf("qf --help lists %q, which is not a supported framework", name)
+	}
+}
