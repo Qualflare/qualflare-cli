@@ -106,7 +106,7 @@ Other:
   version          Print version information
 
 Supported frameworks:
-  Generic (JUnit): junit, ctrf, qualflare-json
+  Generic (JUnit): junit, ctrf, allure, qualflare-json
   Unit Testing:    python, golang, jest, vitest, mocha, rspec, phpunit, testng
   BDD:             cucumber, karate
   UI/E2E/Mobile:   playwright, cypress, selenium, testcafe, maestro, xctest, espresso, detox,
