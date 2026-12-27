@@ -140,6 +140,8 @@ func (p *Parser) convertExample(example Example) domain.Case {
 	testCase.Properties = map[string]string{
 		"file":        example.FilePath,
 		"line_number": strconv.Itoa(example.LineNumber),
+		// The groups around the example and its description. The server names the test case after it.
+		"fullTitle": example.FullDescription,
 	}
 
 	return testCase
