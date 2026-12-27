@@ -1,6 +1,9 @@
 package rspec
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -163,5 +166,34 @@ func TestRspecParser_MalformedJSON(t *testing.T) {
 	_, err := parser.Parse(strings.NewReader("{not valid json"))
 	if err == nil {
 		t.Error("expected error for malformed JSON")
+	}
+}
+
+// The full description names the groups around an example. The server builds the name of the
+// test case from it: many examples are called "works".
+func TestRspecParser_RealReportSendsTheFullDescription(t *testing.T) {
+	f, err := os.Open(filepath.Join("testdata", "rspec-3.13.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	suite, err := New().Parse(f)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+
+	got := make(map[string]string)
+	for _, c := range suite.Cases {
+		if c.Name == "works" {
+			got[c.ID] = c.Properties["fullTitle"]
+		}
+	}
+	want := map[string]string{
+		"./spec/cart_spec.rb[1:2:1]":   "Cart#add works",
+		"./spec/cart_spec.rb[1:2:2:1]": "Cart#add when empty works",
+		"./spec/cart_spec.rb[1:3:1]":   "Cart.build works",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("full titles = %v, want %v", got, want)
 	}
 }

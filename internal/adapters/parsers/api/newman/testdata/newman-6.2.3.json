@@ -1,0 +1,1397 @@
+{
+  "collection": {
+    "item": [
+      {
+        "id": "f8a1a05f-5ca2-4eb9-9b6c-4abc602e800e",
+        "name": "Cart",
+        "description": {
+          "content": "The cart",
+          "type": "text/plain"
+        },
+        "item": [
+          {
+            "id": "b9bee6d0-5034-4ac3-90fe-46e37849a3bd",
+            "name": "Get",
+            "request": {
+              "url": {
+                "protocol": "http",
+                "port": "18416",
+                "path": [
+                  "x"
+                ],
+                "host": [
+                  "127",
+                  "0",
+                  "0",
+                  "1"
+                ],
+                "query": [],
+                "variable": []
+              },
+              "method": "GET"
+            },
+            "response": [],
+            "event": [
+              {
+                "listen": "test",
+                "script": {
+                  "id": "96534726-ddb6-409e-9e86-3b67d4fb8163",
+                  "type": "text/javascript",
+                  "exec": [
+                    "pm.test(\"answers\",()=>{ if(pm.info.iteration===1) throw new Error(\"bad\")})"
+                  ],
+                  "_lastExecutionId": "c6a8a57a-af29-4b5d-8f8c-a40448591726"
+                }
+              }
+            ]
+          },
+          {
+            "id": "ed9a0024-f214-4a1d-8bd1-0cb47e195525",
+            "name": "Items",
+            "item": [
+              {
+                "id": "c5865939-9324-4623-8d5a-71aa0f172d51",
+                "name": "Get",
+                "request": {
+                  "url": {
+                    "protocol": "http",
+                    "port": "18416",
+                    "path": [
+                      "x"
+                    ],
+                    "host": [
+                      "127",
+                      "0",
+                      "0",
+                      "1"
+                    ],
+                    "query": [],
+                    "variable": []
+                  },
+                  "method": "GET"
+                },
+                "response": [],
+                "event": []
+              }
+            ],
+            "event": []
+          }
+        ],
+        "event": []
+      },
+      {
+        "id": "dead4009-85ad-4405-b2c7-052fe3d76fec",
+        "name": "Get",
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "18416",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "method": "GET"
+        },
+        "response": [],
+        "event": []
+      },
+      {
+        "id": "b6f17d79-c3ee-4189-aed6-8988978029a7",
+        "name": "Down",
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "1",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "method": "GET"
+        },
+        "response": [],
+        "event": []
+      }
+    ],
+    "event": [],
+    "variable": [],
+    "info": {
+      "_postman_id": "6f1dff18-027d-43a8-b277-1b13bd16592b",
+      "name": "Shop API",
+      "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+      "description": {
+        "content": "The shop",
+        "type": "text/markdown"
+      }
+    }
+  },
+  "environment": {
+    "id": "c51e7935-db90-4ea4-9f0e-e036f0c672df",
+    "values": []
+  },
+  "globals": {
+    "id": "b22ec5cd-a125-463f-a659-8f6fb82d9e97",
+    "values": []
+  },
+  "run": {
+    "stats": {
+      "iterations": {
+        "total": 2,
+        "pending": 0,
+        "failed": 0
+      },
+      "items": {
+        "total": 8,
+        "pending": 0,
+        "failed": 0
+      },
+      "scripts": {
+        "total": 2,
+        "pending": 0,
+        "failed": 0
+      },
+      "prerequests": {
+        "total": 8,
+        "pending": 0,
+        "failed": 0
+      },
+      "requests": {
+        "total": 8,
+        "pending": 0,
+        "failed": 2
+      },
+      "tests": {
+        "total": 8,
+        "pending": 0,
+        "failed": 0
+      },
+      "assertions": {
+        "total": 2,
+        "pending": 0,
+        "failed": 1
+      },
+      "testScripts": {
+        "total": 2,
+        "pending": 0,
+        "failed": 0
+      },
+      "prerequestScripts": {
+        "total": 0,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    "timings": {
+      "responseAverage": 14.523809523809522,
+      "responseMin": 2,
+      "responseMax": 59,
+      "responseSd": 19.800478704215706,
+      "dnsAverage": 0,
+      "dnsMin": 0,
+      "dnsMax": 0,
+      "dnsSd": 0,
+      "firstByteAverage": 0,
+      "firstByteMin": 0,
+      "firstByteMax": 0,
+      "firstByteSd": 0,
+      "started": 1798366665685,
+      "completed": 1798366665963
+    },
+    "executions": [
+      {
+        "cursor": {
+          "position": 0,
+          "iteration": 0,
+          "length": 4,
+          "cycles": 2,
+          "empty": false,
+          "eof": false,
+          "bof": true,
+          "cr": false,
+          "ref": "dfa47b50-e425-4058-ba73-9281ca56df2b",
+          "httpRequestId": "5442d9b9-911f-4f7d-80e9-1eeda0c38270"
+        },
+        "item": {
+          "id": "b9bee6d0-5034-4ac3-90fe-46e37849a3bd",
+          "name": "Get",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "18416",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "id": "96534726-ddb6-409e-9e86-3b67d4fb8163",
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers\",()=>{ if(pm.info.iteration===1) throw new Error(\"bad\")})"
+                ],
+                "_lastExecutionId": "c6a8a57a-af29-4b5d-8f8c-a40448591726"
+              }
+            }
+          ]
+        },
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "18416",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "header": [
+            {
+              "key": "User-Agent",
+              "value": "PostmanRuntime/7.39.1",
+              "system": true
+            },
+            {
+              "key": "Accept",
+              "value": "*/*",
+              "system": true
+            },
+            {
+              "key": "Cache-Control",
+              "value": "no-cache",
+              "system": true
+            },
+            {
+              "key": "Postman-Token",
+              "value": "6bf080ea-4478-4146-8f19-b5c2f7d44f81",
+              "system": true
+            },
+            {
+              "key": "Host",
+              "value": "127.0.0.1:18416",
+              "system": true
+            },
+            {
+              "key": "Accept-Encoding",
+              "value": "gzip, deflate, br",
+              "system": true
+            },
+            {
+              "key": "Connection",
+              "value": "keep-alive",
+              "system": true
+            }
+          ],
+          "method": "GET"
+        },
+        "response": {
+          "id": "f7a7aedb-3fa8-4bc3-a13b-0455724bc5bc",
+          "status": "OK",
+          "code": 200,
+          "cookie": [],
+          "responseTime": 23,
+          "responseSize": 2
+        },
+        "id": "b9bee6d0-5034-4ac3-90fe-46e37849a3bd",
+        "assertions": [
+          {
+            "assertion": "answers",
+            "skipped": false
+          }
+        ]
+      },
+      {
+        "cursor": {
+          "ref": "e4108451-d8bf-4277-937b-991bdcab9cc9",
+          "length": 4,
+          "cycles": 2,
+          "position": 1,
+          "iteration": 0,
+          "httpRequestId": "f1e58c01-d7f1-4109-8be1-de3b8eaa0834"
+        },
+        "item": {
+          "id": "c5865939-9324-4623-8d5a-71aa0f172d51",
+          "name": "Get",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "18416",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": []
+        },
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "18416",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "header": [
+            {
+              "key": "User-Agent",
+              "value": "PostmanRuntime/7.39.1",
+              "system": true
+            },
+            {
+              "key": "Accept",
+              "value": "*/*",
+              "system": true
+            },
+            {
+              "key": "Cache-Control",
+              "value": "no-cache",
+              "system": true
+            },
+            {
+              "key": "Postman-Token",
+              "value": "6f163346-a7f5-4725-8c2f-5a5ffbc1ab24",
+              "system": true
+            },
+            {
+              "key": "Host",
+              "value": "127.0.0.1:18416",
+              "system": true
+            },
+            {
+              "key": "Accept-Encoding",
+              "value": "gzip, deflate, br",
+              "system": true
+            },
+            {
+              "key": "Connection",
+              "value": "keep-alive",
+              "system": true
+            }
+          ],
+          "method": "GET"
+        },
+        "response": {
+          "id": "9a528525-2bc5-4f61-85a7-dc65900e951e",
+          "status": "OK",
+          "code": 200,
+          "cookie": [],
+          "responseTime": 4,
+          "responseSize": 2
+        },
+        "id": "c5865939-9324-4623-8d5a-71aa0f172d51"
+      },
+      {
+        "cursor": {
+          "ref": "a115b9d7-8160-4b85-9539-83013817f2eb",
+          "length": 4,
+          "cycles": 2,
+          "position": 2,
+          "iteration": 0,
+          "httpRequestId": "4df38371-bd86-499e-bda1-ef859e59d6a1"
+        },
+        "item": {
+          "id": "dead4009-85ad-4405-b2c7-052fe3d76fec",
+          "name": "Get",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "18416",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": []
+        },
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "18416",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "header": [
+            {
+              "key": "User-Agent",
+              "value": "PostmanRuntime/7.39.1",
+              "system": true
+            },
+            {
+              "key": "Accept",
+              "value": "*/*",
+              "system": true
+            },
+            {
+              "key": "Cache-Control",
+              "value": "no-cache",
+              "system": true
+            },
+            {
+              "key": "Postman-Token",
+              "value": "ed1b493a-7e62-437b-ab45-949bce27f1f9",
+              "system": true
+            },
+            {
+              "key": "Host",
+              "value": "127.0.0.1:18416",
+              "system": true
+            },
+            {
+              "key": "Accept-Encoding",
+              "value": "gzip, deflate, br",
+              "system": true
+            },
+            {
+              "key": "Connection",
+              "value": "keep-alive",
+              "system": true
+            }
+          ],
+          "method": "GET"
+        },
+        "response": {
+          "id": "5cc4f7a4-665c-477d-ad58-bdbab826e5ef",
+          "status": "OK",
+          "code": 200,
+          "cookie": [],
+          "responseTime": 2,
+          "responseSize": 2
+        },
+        "id": "dead4009-85ad-4405-b2c7-052fe3d76fec"
+      },
+      {
+        "cursor": {
+          "ref": "244b643f-f7ca-4210-bb18-080067c07eb8",
+          "length": 4,
+          "cycles": 2,
+          "position": 3,
+          "iteration": 0,
+          "httpRequestId": "5351e70f-65d9-459c-8a13-0512ec1c0f49"
+        },
+        "item": {
+          "id": "b6f17d79-c3ee-4189-aed6-8988978029a7",
+          "name": "Down",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "1",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": []
+        },
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "1",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "header": [
+            {
+              "key": "User-Agent",
+              "value": "PostmanRuntime/7.39.1",
+              "system": true
+            },
+            {
+              "key": "Accept",
+              "value": "*/*",
+              "system": true
+            },
+            {
+              "key": "Cache-Control",
+              "value": "no-cache",
+              "system": true
+            },
+            {
+              "key": "Postman-Token",
+              "value": "3ff3bc85-1a35-4dca-907b-77aa698bc30b",
+              "system": true
+            },
+            {
+              "key": "Host",
+              "value": "127.0.0.1:1",
+              "system": true
+            },
+            {
+              "key": "Accept-Encoding",
+              "value": "gzip, deflate, br",
+              "system": true
+            },
+            {
+              "key": "Connection",
+              "value": "keep-alive",
+              "system": true
+            }
+          ],
+          "method": "GET"
+        },
+        "id": "b6f17d79-c3ee-4189-aed6-8988978029a7",
+        "requestError": {
+          "errno": -61,
+          "code": "ECONNREFUSED",
+          "syscall": "connect",
+          "address": "127.0.0.1",
+          "port": 1
+        },
+        "response": null
+      },
+      {
+        "cursor": {
+          "ref": "81b6106e-3765-4688-8a74-4274a9589337",
+          "length": 4,
+          "cycles": 2,
+          "position": 0,
+          "iteration": 1,
+          "cr": true,
+          "httpRequestId": "da5082df-085c-452c-96ab-a92e92ed98aa"
+        },
+        "item": {
+          "id": "b9bee6d0-5034-4ac3-90fe-46e37849a3bd",
+          "name": "Get",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "18416",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "id": "96534726-ddb6-409e-9e86-3b67d4fb8163",
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers\",()=>{ if(pm.info.iteration===1) throw new Error(\"bad\")})"
+                ],
+                "_lastExecutionId": "c6a8a57a-af29-4b5d-8f8c-a40448591726"
+              }
+            }
+          ]
+        },
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "18416",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "header": [
+            {
+              "key": "User-Agent",
+              "value": "PostmanRuntime/7.39.1",
+              "system": true
+            },
+            {
+              "key": "Accept",
+              "value": "*/*",
+              "system": true
+            },
+            {
+              "key": "Cache-Control",
+              "value": "no-cache",
+              "system": true
+            },
+            {
+              "key": "Postman-Token",
+              "value": "9f442d75-385b-451c-a900-0a4bbf32cfb1",
+              "system": true
+            },
+            {
+              "key": "Host",
+              "value": "127.0.0.1:18416",
+              "system": true
+            },
+            {
+              "key": "Accept-Encoding",
+              "value": "gzip, deflate, br",
+              "system": true
+            },
+            {
+              "key": "Connection",
+              "value": "keep-alive",
+              "system": true
+            }
+          ],
+          "method": "GET"
+        },
+        "response": {
+          "id": "7fe70772-2e82-4e6d-85c7-6d31819e58e6",
+          "status": "OK",
+          "code": 200,
+          "cookie": [],
+          "responseTime": 2,
+          "responseSize": 2
+        },
+        "id": "b9bee6d0-5034-4ac3-90fe-46e37849a3bd",
+        "assertions": [
+          {
+            "assertion": "answers",
+            "skipped": false,
+            "error": {
+              "name": "Error",
+              "index": 0,
+              "test": "answers",
+              "message": "bad",
+              "stack": "Error: bad\n   at Object.eval sandbox-script.js:1:1)"
+            }
+          }
+        ]
+      },
+      {
+        "cursor": {
+          "ref": "16b9f0ab-ae96-4623-9ae3-7d9c51916b6d",
+          "length": 4,
+          "cycles": 2,
+          "position": 1,
+          "iteration": 1,
+          "httpRequestId": "27be3c24-469c-4eda-b92b-a6dd0959ddfe"
+        },
+        "item": {
+          "id": "c5865939-9324-4623-8d5a-71aa0f172d51",
+          "name": "Get",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "18416",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": []
+        },
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "18416",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "header": [
+            {
+              "key": "User-Agent",
+              "value": "PostmanRuntime/7.39.1",
+              "system": true
+            },
+            {
+              "key": "Accept",
+              "value": "*/*",
+              "system": true
+            },
+            {
+              "key": "Cache-Control",
+              "value": "no-cache",
+              "system": true
+            },
+            {
+              "key": "Postman-Token",
+              "value": "347d8acf-97e6-46c3-bfbb-82accde6662c",
+              "system": true
+            },
+            {
+              "key": "Host",
+              "value": "127.0.0.1:18416",
+              "system": true
+            },
+            {
+              "key": "Accept-Encoding",
+              "value": "gzip, deflate, br",
+              "system": true
+            },
+            {
+              "key": "Connection",
+              "value": "keep-alive",
+              "system": true
+            }
+          ],
+          "method": "GET"
+        },
+        "response": {
+          "id": "395f905a-a08e-45ab-97aa-8838d334b4d8",
+          "status": "OK",
+          "code": 200,
+          "cookie": [],
+          "responseTime": 2,
+          "responseSize": 2
+        },
+        "id": "c5865939-9324-4623-8d5a-71aa0f172d51"
+      },
+      {
+        "cursor": {
+          "ref": "3e475dde-5f04-44bd-9e22-cad77447541d",
+          "length": 4,
+          "cycles": 2,
+          "position": 2,
+          "iteration": 1,
+          "httpRequestId": "bee6f7b4-09f7-4288-82bf-faf65389b905"
+        },
+        "item": {
+          "id": "dead4009-85ad-4405-b2c7-052fe3d76fec",
+          "name": "Get",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "18416",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": []
+        },
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "18416",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "header": [
+            {
+              "key": "User-Agent",
+              "value": "PostmanRuntime/7.39.1",
+              "system": true
+            },
+            {
+              "key": "Accept",
+              "value": "*/*",
+              "system": true
+            },
+            {
+              "key": "Cache-Control",
+              "value": "no-cache",
+              "system": true
+            },
+            {
+              "key": "Postman-Token",
+              "value": "eaf5d60a-e868-4fef-b9c9-4b680fadeb29",
+              "system": true
+            },
+            {
+              "key": "Host",
+              "value": "127.0.0.1:18416",
+              "system": true
+            },
+            {
+              "key": "Accept-Encoding",
+              "value": "gzip, deflate, br",
+              "system": true
+            },
+            {
+              "key": "Connection",
+              "value": "keep-alive",
+              "system": true
+            }
+          ],
+          "method": "GET"
+        },
+        "response": {
+          "id": "41f5486c-06fd-492f-b240-17af16eb44df",
+          "status": "OK",
+          "code": 200,
+          "cookie": [],
+          "responseTime": 59,
+          "responseSize": 2
+        },
+        "id": "dead4009-85ad-4405-b2c7-052fe3d76fec"
+      },
+      {
+        "cursor": {
+          "ref": "0014a37a-671b-4b9d-87a7-1f1a6967f291",
+          "length": 4,
+          "cycles": 2,
+          "position": 3,
+          "iteration": 1,
+          "httpRequestId": "bcdf3186-c56b-45ac-80a0-71522c6d3c2f"
+        },
+        "item": {
+          "id": "b6f17d79-c3ee-4189-aed6-8988978029a7",
+          "name": "Down",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "1",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": []
+        },
+        "request": {
+          "url": {
+            "protocol": "http",
+            "port": "1",
+            "path": [
+              "x"
+            ],
+            "host": [
+              "127",
+              "0",
+              "0",
+              "1"
+            ],
+            "query": [],
+            "variable": []
+          },
+          "header": [
+            {
+              "key": "User-Agent",
+              "value": "PostmanRuntime/7.39.1",
+              "system": true
+            },
+            {
+              "key": "Accept",
+              "value": "*/*",
+              "system": true
+            },
+            {
+              "key": "Cache-Control",
+              "value": "no-cache",
+              "system": true
+            },
+            {
+              "key": "Postman-Token",
+              "value": "c2687763-cd16-4351-a693-8b5d8953d235",
+              "system": true
+            },
+            {
+              "key": "Host",
+              "value": "127.0.0.1:1",
+              "system": true
+            },
+            {
+              "key": "Accept-Encoding",
+              "value": "gzip, deflate, br",
+              "system": true
+            },
+            {
+              "key": "Connection",
+              "value": "keep-alive",
+              "system": true
+            }
+          ],
+          "method": "GET"
+        },
+        "id": "b6f17d79-c3ee-4189-aed6-8988978029a7",
+        "requestError": {
+          "errno": -61,
+          "code": "ECONNREFUSED",
+          "syscall": "connect",
+          "address": "127.0.0.1",
+          "port": 1
+        },
+        "response": null
+      }
+    ],
+    "transfers": {
+      "responseTotal": 12
+    },
+    "failures": [
+      {
+        "error": {
+          "errno": -61,
+          "code": "ECONNREFUSED",
+          "syscall": "connect",
+          "address": "127.0.0.1",
+          "port": 1,
+          "name": "Error",
+          "message": "connect ECONNREFUSED 127.0.0.1:1",
+          "stack": "Error: connect ECONNREFUSED 127.0.0.1:1\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1638:16)",
+          "checksum": "965518be652e160d40835966a3a1df9d",
+          "id": "b9db0b8a-4c29-4eab-8128-7286be7e60f6",
+          "timestamp": 1798366665822,
+          "stacktrace": [
+            {
+              "fileName": "node:net",
+              "lineNumber": 1638,
+              "functionName": "TCPConnectWrap.afterConnect [as oncomplete]",
+              "typeName": "TCPConnectWrap",
+              "methodName": "afterConnect [as oncomplete]",
+              "columnNumber": 16,
+              "native": false
+            }
+          ]
+        },
+        "at": "request",
+        "source": {
+          "id": "b6f17d79-c3ee-4189-aed6-8988978029a7",
+          "name": "Down",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "1",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "User-Agent",
+                "value": "PostmanRuntime/7.39.1",
+                "system": true
+              },
+              {
+                "key": "Accept",
+                "value": "*/*",
+                "system": true
+              },
+              {
+                "key": "Cache-Control",
+                "value": "no-cache",
+                "system": true
+              },
+              {
+                "key": "Postman-Token",
+                "value": "3ff3bc85-1a35-4dca-907b-77aa698bc30b",
+                "system": true
+              },
+              {
+                "key": "Host",
+                "value": "127.0.0.1:1",
+                "system": true
+              },
+              {
+                "key": "Accept-Encoding",
+                "value": "gzip, deflate, br",
+                "system": true
+              },
+              {
+                "key": "Connection",
+                "value": "keep-alive",
+                "system": true
+              }
+            ],
+            "method": "GET"
+          },
+          "response": [],
+          "event": []
+        },
+        "cursor": {
+          "ref": "244b643f-f7ca-4210-bb18-080067c07eb8",
+          "length": 4,
+          "cycles": 2,
+          "position": 3,
+          "iteration": 0,
+          "httpRequestId": "5351e70f-65d9-459c-8a13-0512ec1c0f49"
+        }
+      },
+      {
+        "error": {
+          "name": "Error",
+          "index": 0,
+          "test": "answers",
+          "message": "bad",
+          "stack": "Error: bad\n   at Object.eval sandbox-script.js:1:1)",
+          "checksum": "8231ed6d9db48477ef24857f4c61bda5",
+          "id": "a41e2368-3709-444f-8761-c60c39441620",
+          "timestamp": 1798366665835,
+          "stacktrace": [
+            {
+              "fileName": "sandbox-script.js",
+              "lineNumber": 1,
+              "functionName": "Object.eval",
+              "typeName": "Object",
+              "methodName": "eval",
+              "columnNumber": 1,
+              "native": false
+            }
+          ]
+        },
+        "at": "assertion:0 in test-script",
+        "source": {
+          "id": "b9bee6d0-5034-4ac3-90fe-46e37849a3bd",
+          "name": "Get",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "18416",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "method": "GET"
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "id": "96534726-ddb6-409e-9e86-3b67d4fb8163",
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"answers\",()=>{ if(pm.info.iteration===1) throw new Error(\"bad\")})"
+                ],
+                "_lastExecutionId": "c6a8a57a-af29-4b5d-8f8c-a40448591726"
+              }
+            }
+          ]
+        },
+        "parent": {
+          "id": "f8a1a05f-5ca2-4eb9-9b6c-4abc602e800e",
+          "name": "Cart",
+          "description": {
+            "content": "The cart",
+            "type": "text/plain"
+          },
+          "item": [
+            {
+              "id": "b9bee6d0-5034-4ac3-90fe-46e37849a3bd",
+              "name": "Get",
+              "request": {
+                "url": {
+                  "protocol": "http",
+                  "port": "18416",
+                  "path": [
+                    "x"
+                  ],
+                  "host": [
+                    "127",
+                    "0",
+                    "0",
+                    "1"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "method": "GET"
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "id": "96534726-ddb6-409e-9e86-3b67d4fb8163",
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"answers\",()=>{ if(pm.info.iteration===1) throw new Error(\"bad\")})"
+                    ],
+                    "_lastExecutionId": "c6a8a57a-af29-4b5d-8f8c-a40448591726"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "ed9a0024-f214-4a1d-8bd1-0cb47e195525",
+              "name": "Items",
+              "item": [
+                {
+                  "id": "c5865939-9324-4623-8d5a-71aa0f172d51",
+                  "name": "Get",
+                  "request": {
+                    "url": {
+                      "protocol": "http",
+                      "port": "18416",
+                      "path": [
+                        "x"
+                      ],
+                      "host": [
+                        "127",
+                        "0",
+                        "0",
+                        "1"
+                      ],
+                      "query": [],
+                      "variable": []
+                    },
+                    "method": "GET"
+                  },
+                  "response": [],
+                  "event": []
+                }
+              ],
+              "event": []
+            }
+          ],
+          "event": []
+        },
+        "cursor": {
+          "ref": "81b6106e-3765-4688-8a74-4274a9589337",
+          "length": 4,
+          "cycles": 2,
+          "position": 0,
+          "iteration": 1,
+          "cr": true,
+          "httpRequestId": "da5082df-085c-452c-96ab-a92e92ed98aa",
+          "scriptId": "96534726-ddb6-409e-9e86-3b67d4fb8163",
+          "execution": "c6a8a57a-af29-4b5d-8f8c-a40448591726"
+        }
+      },
+      {
+        "error": {
+          "errno": -61,
+          "code": "ECONNREFUSED",
+          "syscall": "connect",
+          "address": "127.0.0.1",
+          "port": 1,
+          "name": "Error",
+          "message": "connect ECONNREFUSED 127.0.0.1:1",
+          "stack": "Error: connect ECONNREFUSED 127.0.0.1:1\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1638:16)",
+          "checksum": "965518be652e160d40835966a3a1df9d",
+          "id": "50d35eaf-865a-4b9d-88b8-9020fddc3704",
+          "timestamp": 1798366665959,
+          "stacktrace": [
+            {
+              "fileName": "node:net",
+              "lineNumber": 1638,
+              "functionName": "TCPConnectWrap.afterConnect [as oncomplete]",
+              "typeName": "TCPConnectWrap",
+              "methodName": "afterConnect [as oncomplete]",
+              "columnNumber": 16,
+              "native": false
+            }
+          ]
+        },
+        "at": "request",
+        "source": {
+          "id": "b6f17d79-c3ee-4189-aed6-8988978029a7",
+          "name": "Down",
+          "request": {
+            "url": {
+              "protocol": "http",
+              "port": "1",
+              "path": [
+                "x"
+              ],
+              "host": [
+                "127",
+                "0",
+                "0",
+                "1"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "User-Agent",
+                "value": "PostmanRuntime/7.39.1",
+                "system": true
+              },
+              {
+                "key": "Accept",
+                "value": "*/*",
+                "system": true
+              },
+              {
+                "key": "Cache-Control",
+                "value": "no-cache",
+                "system": true
+              },
+              {
+                "key": "Postman-Token",
+                "value": "c2687763-cd16-4351-a693-8b5d8953d235",
+                "system": true
+              },
+              {
+                "key": "Host",
+                "value": "127.0.0.1:1",
+                "system": true
+              },
+              {
+                "key": "Accept-Encoding",
+                "value": "gzip, deflate, br",
+                "system": true
+              },
+              {
+                "key": "Connection",
+                "value": "keep-alive",
+                "system": true
+              }
+            ],
+            "method": "GET"
+          },
+          "response": [],
+          "event": []
+        },
+        "cursor": {
+          "ref": "0014a37a-671b-4b9d-87a7-1f1a6967f291",
+          "length": 4,
+          "cycles": 2,
+          "position": 3,
+          "iteration": 1,
+          "httpRequestId": "bcdf3186-c56b-45ac-80a0-71522c6d3c2f"
+        }
+      }
+    ],
+    "error": null
+  }
+}

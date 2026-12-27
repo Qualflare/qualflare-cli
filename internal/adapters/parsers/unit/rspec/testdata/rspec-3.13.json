@@ -1,0 +1,157 @@
+{
+  "version": "3.13.7",
+  "examples": [
+    {
+      "id": "./spec/cart_spec.rb[1:1]",
+      "description": "renders",
+      "full_description": "Cart renders",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 6,
+      "run_time": 0.000448,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:5]",
+      "description": "handles 1",
+      "full_description": "Cart handles 1",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 21,
+      "run_time": 0.001166,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:6]",
+      "description": "handles 2",
+      "full_description": "Cart handles 2",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 21,
+      "run_time": 0.000038,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:7]",
+      "description": "later",
+      "full_description": "Cart later",
+      "status": "pending",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 22,
+      "run_time": 0.0000050,
+      "pending_message": "Temporarily skipped with xit"
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:2:1]",
+      "description": "works",
+      "full_description": "Cart#add works",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 8,
+      "run_time": 0.000020,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:2:2:1]",
+      "description": "works",
+      "full_description": "Cart#add when empty works",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 10,
+      "run_time": 0.000015,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:3:1]",
+      "description": "works",
+      "full_description": "Cart.build works",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 14,
+      "run_time": 0.000014,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:3:2]",
+      "description": "is expected to eq 5",
+      "full_description": "Cart.build is expected to eq 5",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 16,
+      "run_time": 0.000039,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:3:3]",
+      "description": "is expected to eq 6",
+      "full_description": "Cart.build is expected to eq 6",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 17,
+      "run_time": 0.000015,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:3:4]",
+      "description": "example at ./spec/cart_spec.rb:18",
+      "full_description": "Cart.build ",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 18,
+      "run_time": 0.000010,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[1:4:1]",
+      "description": "saves",
+      "full_description": "Cart behaves like a store saves",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 3,
+      "run_time": 0.000012,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/cart_spec.rb[2:1]",
+      "description": " renders ",
+      "full_description": "Cart  page   renders ",
+      "status": "passed",
+      "file_path": "./spec/cart_spec.rb",
+      "line_number": 25,
+      "run_time": 0.000012,
+      "pending_message": null
+    },
+    {
+      "id": "./spec/login_spec.rb[1:1]",
+      "description": "renders",
+      "full_description": "Login renders",
+      "status": "failed",
+      "file_path": "./spec/login_spec.rb",
+      "line_number": 2,
+      "run_time": 0.002379,
+      "pending_message": null,
+      "exception": {
+        "class": "RSpec::Expectations::ExpectationNotMetError",
+        "message": "\nexpected: 2\n     got: 1\n\n(compared using ==)\n"
+      }
+    },
+    {
+      "id": "./spec/login_spec.rb[1:2]",
+      "description": "renders",
+      "full_description": "Login renders",
+      "status": "passed",
+      "file_path": "./spec/login_spec.rb",
+      "line_number": 3,
+      "run_time": 0.000035,
+      "pending_message": null
+    }
+  ],
+  "summary": {
+    "duration": 0.005052,
+    "example_count": 14,
+    "failure_count": 1,
+    "pending_count": 1,
+    "errors_outside_of_examples_count": 0
+  },
+  "summary_line": "14 examples, 1 failure, 1 pending"
+}
