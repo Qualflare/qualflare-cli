@@ -14,19 +14,27 @@ import (
 // Parser parses Newman (Postman CLI) JSON output
 type Parser struct{}
 
-// Newman JSON structures
+// Newman JSON structures. They hold only what is read here: a field that a report writes in
+// another way than expected fails the whole report, also when nobody needs it. The averages in
+// the timings are decimals and a collection's description is an object.
 type Report struct {
 	Collection Collection `json:"collection"`
 	Run        Run        `json:"run"`
 }
 
 type Collection struct {
-	Info Info `json:"info"`
+	Info  Info             `json:"info"`
+	Items []CollectionItem `json:"item"`
 }
 
 type Info struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name string `json:"name"`
+}
+
+// CollectionItem is a request, or a folder when it has items itself.
+type CollectionItem struct {
+	Item
+	Items []CollectionItem `json:"item"`
 }
 
 type Run struct {
@@ -37,38 +45,30 @@ type Run struct {
 }
 
 type Stats struct {
-	Iterations  StatItem `json:"iterations"`
-	Items       StatItem `json:"items"`
-	Scripts     StatItem `json:"scripts"`
-	Prerequests StatItem `json:"prerequests"`
-	Requests    StatItem `json:"requests"`
-	Tests       StatItem `json:"tests"`
-	Assertions  StatItem `json:"assertions"`
-	TestScripts StatItem `json:"testScripts"`
+	Assertions StatItem `json:"assertions"`
 }
 
 type StatItem struct {
-	Total   int `json:"total"`
-	Pending int `json:"pending"`
-	Failed  int `json:"failed"`
+	Total int `json:"total"`
 }
 
 type Timings struct {
-	ResponseAverage int   `json:"responseAverage"`
-	ResponseMin     int   `json:"responseMin"`
-	ResponseMax     int   `json:"responseMax"`
-	ResponseSD      int   `json:"responseSD"`
-	DnsMean         int   `json:"dnsMean"`
-	FirstByteMean   int   `json:"firstByteMean"`
-	Started         int64 `json:"started"`
-	Completed       int64 `json:"completed"`
+	Started   int64 `json:"started"`
+	Completed int64 `json:"completed"`
 }
 
 type Execution struct {
+	Cursor     Cursor      `json:"cursor"`
 	Item       Item        `json:"item"`
 	Request    Request     `json:"request"`
 	Response   Response    `json:"response"`
 	Assertions []Assertion `json:"assertions"`
+}
+
+// Cursor is where in the run something happened. Ref is one execution of a request, so it
+// differs between the rounds of a run.
+type Cursor struct {
+	Ref string `json:"ref"`
 }
 
 type Item struct {
@@ -77,15 +77,12 @@ type Item struct {
 }
 
 type Request struct {
-	URL    interface{} `json:"url"` // Can be string or object
-	Method string      `json:"method"`
+	Method string `json:"method"`
 }
 
 type Response struct {
-	Code         int    `json:"code"`
-	Status       string `json:"status"`
-	ResponseTime int    `json:"responseTime"`
-	ResponseSize int    `json:"responseSize"`
+	Code         int `json:"code"`
+	ResponseTime int `json:"responseTime"`
 }
 
 type Assertion struct {
@@ -95,17 +92,12 @@ type Assertion struct {
 }
 
 type Failure struct {
-	Error  Error       `json:"error"`
-	At     string      `json:"at"`
-	Source Item        `json:"source"`
-	Parent Item        `json:"parent"`
-	Cursor interface{} `json:"cursor"`
+	Error  Error  `json:"error"`
+	Source Item   `json:"source"`
+	Cursor Cursor `json:"cursor"`
 }
 
 type Error struct {
-	Name    string `json:"name"`
-	Index   int    `json:"index"`
-	Test    string `json:"test"`
 	Message string `json:"message"`
 	Stack   string `json:"stack"`
 }
@@ -140,16 +132,31 @@ func (p *Parser) Parse(reader io.Reader) (*domain.Suite, error) {
 		Cases:      make([]domain.Case, 0),
 	}
 
-	// Create a map of failures for quick lookup
+	// Failures by the execution they belong to. By the request when the report does not say, and
+	// when it does not have that execution: with --bail, a failing pre-request script ends the
+	// run before the request.
+	executed := make(map[string]bool, len(report.Run.Executions))
+	for _, exec := range report.Run.Executions {
+		executed[exec.Cursor.Ref] = true
+	}
 	failureMap := make(map[string][]Failure)
 	for _, f := range report.Run.Failures {
 		key := f.Source.ID
+		if f.Cursor.Ref != "" && executed[f.Cursor.Ref] {
+			key = f.Cursor.Ref
+		}
 		failureMap[key] = append(failureMap[key], f)
 	}
+
+	fullTitles := make(map[string]string)
+	addFullTitles(fullTitles, "", report.Collection.Items)
 
 	// Process executions
 	for _, exec := range report.Run.Executions {
 		testCase := p.convertExecution(exec, failureMap)
+		if title, ok := fullTitles[exec.Item.ID]; ok {
+			testCase.Properties["fullTitle"] = title
+		}
 		suite.Cases = append(suite.Cases, testCase)
 	}
 
@@ -162,6 +169,23 @@ func (p *Parser) Parse(reader io.Reader) (*domain.Suite, error) {
 	return suite, nil
 }
 
+// titleSeparator joins the folders and the name of a request, as the server names test cases.
+const titleSeparator = " › "
+
+// addFullTitles adds the full title of every request in items by its id: the names of the
+// folders around it, given as parents, and its own. The server names the test case after it,
+// because requests in different folders often have the same name. A request outside any folder
+// gets one too, which tells the server that it has no folder.
+func addFullTitles(titles map[string]string, parents string, items []CollectionItem) {
+	for _, item := range items {
+		title := parents + item.Name
+		if item.ID != "" {
+			titles[item.ID] = title
+		}
+		addFullTitles(titles, title+titleSeparator, item.Items)
+	}
+}
+
 // convertExecution converts a Newman execution to domain.Case
 func (p *Parser) convertExecution(exec Execution, failureMap map[string][]Failure) domain.Case {
 	testCase := domain.Case{
@@ -172,10 +196,18 @@ func (p *Parser) convertExecution(exec Execution, failureMap map[string][]Failur
 
 	allPassed, anyRan, errorMsgs := evaluateAssertions(exec.Assertions)
 
-	// The run-level failure map is a second source of failures, keyed by item ID. The
-	// key being present is what marks the request failed, even with no messages.
+	// The run-level failure map is a second source of failures, keyed by execution or by
+	// item ID. The key being present is what marks the request failed, even with no messages.
+	keys := []string{exec.Item.ID}
+	if exec.Cursor.Ref != "" {
+		keys = append(keys, exec.Cursor.Ref)
+	}
 	var stackTrace string
-	if failures, ok := failureMap[exec.Item.ID]; ok {
+	for _, key := range keys {
+		failures, ok := failureMap[key]
+		if !ok {
+			continue
+		}
 		allPassed = false
 		for _, f := range failures {
 			errorMsgs = append(errorMsgs, f.Error.Message)
