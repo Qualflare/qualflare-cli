@@ -99,11 +99,11 @@ func (s *ReportService) ProcessTestResults(ctx context.Context, files []string, 
 		return summary, err
 	}
 
-	seq, err := s.sender.SendReport(ctx, report)
+	launch, err := s.sender.SendReport(ctx, report)
 	if err != nil {
 		return summary, err
 	}
-	summary.Launch = seq
+	summary.Launch, summary.URL = launch.Seq, launch.URL
 	return summary, nil
 }
 

@@ -113,13 +113,13 @@ type stubSender struct {
 	last *domain.Launch
 }
 
-func (s *stubSender) SendReport(_ context.Context, report *domain.Launch) (int64, error) {
+func (s *stubSender) SendReport(_ context.Context, report *domain.Launch) (ports.LaunchRef, error) {
 	s.sent++
 	s.last = report
 	if s.err != nil {
-		return 0, s.err
+		return ports.LaunchRef{}, s.err
 	}
-	return s.seq, nil
+	return ports.LaunchRef{Seq: s.seq}, nil
 }
 
 func (s *stubSender) UploadAttachment(_ context.Context, data []byte, _, _ string) (string, int64, error) {

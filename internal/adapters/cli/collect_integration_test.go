@@ -10,6 +10,7 @@ import (
 	"qualflare-cli/internal/adapters/parsers/factory"
 	"qualflare-cli/internal/config"
 	"qualflare-cli/internal/core/domain"
+	"qualflare-cli/internal/core/ports"
 	"qualflare-cli/internal/core/services"
 )
 
@@ -28,9 +29,9 @@ type collectIntegrationSender struct {
 	uploadFileSize   int64
 }
 
-func (s *collectIntegrationSender) SendReport(_ context.Context, report *domain.Launch) (int64, error) {
+func (s *collectIntegrationSender) SendReport(_ context.Context, report *domain.Launch) (ports.LaunchRef, error) {
 	s.sendReportCalls = append(s.sendReportCalls, report)
-	return 1, nil
+	return ports.LaunchRef{Seq: 1}, nil
 }
 
 func (s *collectIntegrationSender) UploadAttachment(_ context.Context, data []byte, _, _ string) (string, int64, error) {

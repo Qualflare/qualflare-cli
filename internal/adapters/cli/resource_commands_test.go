@@ -12,6 +12,7 @@ import (
 
 	"qualflare-cli/internal/config"
 	"qualflare-cli/internal/core/domain"
+	"qualflare-cli/internal/core/ports"
 )
 
 // stubAPIClient records the path and params the command layer asked for, so the tests
@@ -36,7 +37,9 @@ func (s *stubAPIClient) Get(_ context.Context, path string, params url.Values) (
 	return json.RawMessage(s.body), nil
 }
 
-func (s *stubAPIClient) SendReport(context.Context, *domain.Launch) (int64, error) { return 0, nil }
+func (s *stubAPIClient) SendReport(context.Context, *domain.Launch) (ports.LaunchRef, error) {
+	return ports.LaunchRef{}, nil
+}
 
 func (s *stubAPIClient) UploadAttachment(context.Context, []byte, string, string) (string, int64, error) {
 	return "", 0, nil

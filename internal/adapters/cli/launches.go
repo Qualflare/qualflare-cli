@@ -60,12 +60,15 @@ func (c *CLI) createLaunchCommand() *cobra.Command {
   qf <id> launch get 10
 
   # List the tests that failed in it, with their file and error
-  qf <id> launch failures 10`,
+  qf <id> launch failures 10
+
+  # Print a short Markdown report of it
+  qf <id> launch summary 10`,
 	}
 
 	getCmd := c.newDetailCommand("get <seq>", "Get a launch by sequence number", apiV1+"/launch/%s")
 
-	cmd.AddCommand(getCmd, c.createLaunchFailuresCommand())
+	cmd.AddCommand(getCmd, c.createLaunchFailuresCommand(), c.createLaunchSummaryCommand())
 	return cmd
 }
 
@@ -77,7 +80,9 @@ func (c *CLI) createLaunchFailuresCommand() *cobra.Command {
 		Use:   "failures <seq>",
 		Short: "List the failed tests of a launch and why they failed",
 		Long: "List the tests of a launch that ended as failed, error, timeout or aborted, 20 per page, flaky ones last.\n" +
-			"Each has its suite, name, tags and error, and its file and line when the report recorded them.",
+			"Each has its suite, name, tags and error, and its file and line when the report recorded them.\n" +
+			"When the report names a browser, browser is where the test failed, and passedIn lists the other\n" +
+			"browsers where it passed in this launch.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params := url.Values{}

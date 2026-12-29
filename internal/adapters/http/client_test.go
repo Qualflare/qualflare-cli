@@ -127,17 +127,22 @@ func TestSendReport_Success(t *testing.T) {
 	}
 }
 
-// TestSendReport_ReturnsLaunchSeq: the launch number comes from the 201 body's
-// `seq`. A body without one is still a success, with seq 0.
-func TestSendReport_ReturnsLaunchSeq(t *testing.T) {
+// TestSendReport_ReturnsLaunch: the launch number and its link come from the 201 body. A body
+// without them, or with a link that isn't one, is still a success.
+func TestSendReport_ReturnsLaunch(t *testing.T) {
+	const link = "https://app.example.com/project/acme/launches?p=launch&p.seq=42"
 	for _, tc := range []struct {
 		name string
 		body string
-		want int64
+		want ports.LaunchRef
 	}{
-		{"seq in the body", `{"seq":42}`, 42},
-		{"no seq in the body", `{"warnings":[]}`, 0},
-		{"empty body", ``, 0},
+		{"seq and url", `{"seq":42,"url":"` + link + `"}`, ports.LaunchRef{Seq: 42, URL: link}},
+		{"an older server sends no url", `{"seq":42}`, ports.LaunchRef{Seq: 42}},
+		{"no seq in the body", `{"warnings":[]}`, ports.LaunchRef{}},
+		{"empty body", ``, ports.LaunchRef{}},
+		{"a url of another type", `{"seq":42,"url":7}`, ports.LaunchRef{Seq: 42}},
+		{"not a web address", `{"seq":42,"url":"javascript:alert(1)"}`, ports.LaunchRef{Seq: 42}},
+		{"a line break in the url", `{"seq":42,"url":"https://a.example/\n::error::x"}`, ports.LaunchRef{Seq: 42}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -150,7 +155,7 @@ func TestSendReport_ReturnsLaunchSeq(t *testing.T) {
 				t.Fatalf("SendReport() error = %v, want nil", err)
 			}
 			if got != tc.want {
-				t.Errorf("SendReport() seq = %d, want %d", got, tc.want)
+				t.Errorf("SendReport() = %+v, want %+v", got, tc.want)
 			}
 		})
 	}

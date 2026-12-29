@@ -882,6 +882,10 @@ func (c *CLI) runCollect(ctx context.Context, files []string, opts collectOption
 		c.printSuccess("Test results collected successfully (%s)", summaryCounts(summary))
 	}
 
+	if summary.URL != "" {
+		c.printInfo("View it in Qualflare: %s", summary.URL)
+	}
+
 	return c.printSummaryJSON(opts, summary)
 }
 
@@ -900,12 +904,9 @@ func (c *CLI) printSummaryJSON(opts collectOptions, s ports.UploadSummary) error
 	if opts.output != "json" {
 		return nil
 	}
-	line, err := json.Marshal(s)
-	if err != nil {
-		return fmt.Errorf("failed to marshal summary: %w", err)
-	}
-	_, err = fmt.Fprintln(os.Stdout, string(line))
-	return err
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false) // the link has a "&", and somebody may read it off the line
+	return enc.Encode(s)
 }
 
 // planLimitReason returns the server's reason when err is a refusal because of a
