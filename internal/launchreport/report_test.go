@@ -91,3 +91,36 @@ func TestCode_KeepsNamesInsideTheSpan(t *testing.T) {
 		t.Errorf("a long name has %d characters: %s", n, long)
 	}
 }
+
+func TestMarkdown_SuiteName(t *testing.T) {
+	for _, tc := range []struct{ suite, name, want string }{
+		{"cart", "adds", "`cart › adds`"},
+		{"cart", "cart › adds", "`cart › adds`"},
+		{"cart", "cartoon renders", "`cart › cartoon renders`"},
+		{"a", "applies coupon", "`a › applies coupon`"},
+		{"adds", "adds", "`adds`"},
+		{"", "adds", "`adds`"},
+	} {
+		got := Markdown(Launch{Seq: 1, TotalCount: 1, FailedCount: 1}, []Failure{{SuiteName: tc.suite, CaseName: tc.name}}, "")
+		if !strings.Contains(got, "- "+tc.want+"\n") {
+			t.Errorf("suite %q, test %q: want %s in\n%s", tc.suite, tc.name, tc.want, got)
+		}
+	}
+}
+
+// The largest report still fits in a GitHub comment.
+func TestMarkdown_FitsInAComment(t *testing.T) {
+	long := strings.Repeat("x", 500)
+	failures := make([]Failure, 0, 400)
+	for i := range 400 {
+		passed := make([]string, 0, 30)
+		for p := range 30 {
+			passed = append(passed, fmt.Sprintf("p%d %s", p, long))
+		}
+		failures = append(failures, Failure{CaseSeq: int64(i % 10), CaseName: long, Browser: fmt.Sprintf("b%d %s", i, long), PassedIn: passed})
+	}
+	got := Markdown(Launch{Seq: 1, TotalCount: 400, FailedCount: 400}, failures, "")
+	if n := len([]rune(got)); n > 60000 || !strings.Contains(got, "30 more") {
+		t.Errorf("%d characters", n)
+	}
+}

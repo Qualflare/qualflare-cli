@@ -14,7 +14,9 @@ const (
 	MaxTests = 10
 	// maxNameRunes cuts one long test or browser name.
 	maxNameRunes = 160
-	shortCommit  = 7
+	// maxBrowsers keeps the report far below the 65,536 characters a GitHub comment may have.
+	maxBrowsers = 10
+	shortCommit = 7
 )
 
 // Launch is the part of the API's launch the report uses.
@@ -168,7 +170,7 @@ func contains(list []string, s string) bool {
 }
 
 func testName(f Failure) string {
-	if f.SuiteName == "" || strings.HasPrefix(f.CaseName, f.SuiteName) {
+	if f.SuiteName == "" || f.CaseName == f.SuiteName || strings.HasPrefix(f.CaseName, f.SuiteName+" › ") {
 		return f.CaseName
 	}
 	return f.SuiteName + " › " + f.CaseName
@@ -202,9 +204,12 @@ func codeList(names []string) string {
 	if len(names) == 0 {
 		return "–"
 	}
-	out := make([]string, len(names))
-	for i, n := range names {
-		out[i] = Code(n)
+	out := make([]string, 0, maxBrowsers+1)
+	for _, n := range names[:min(len(names), maxBrowsers)] {
+		out = append(out, Code(n))
+	}
+	if more := len(names) - maxBrowsers; more > 0 {
+		out = append(out, fmt.Sprintf("%d more", more))
 	}
 	return strings.Join(out, ", ")
 }

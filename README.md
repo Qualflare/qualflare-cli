@@ -219,16 +219,26 @@ In a GitHub Actions job it can also write the report as a comment on the pull re
 same job updates that comment:
 
 ```yaml
-permissions:
-  contents: read
-  pull-requests: write
-
-# ...
-      - run: qf myapp launch summary "$LAUNCH" --github-comment >> "$GITHUB_STEP_SUMMARY"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      QF_TOKEN: ${{ secrets.QF_TOKEN }}
+    steps:
+      # ... check out the code, install qf and run the tests ...
+      - name: Upload the results
+        id: upload
+        if: ${{ !cancelled() }} # also when a test failed
+        run: echo "launch=$(qf myapp collect results.xml --output json | jq .launch)" >> "$GITHUB_OUTPUT"
+      - name: Report on the pull request
+        if: ${{ !cancelled() && steps.upload.outputs.launch }}
+        run: qf myapp launch summary "$LAUNCH" --github-comment >> "$GITHUB_STEP_SUMMARY"
         env:
-          QF_TOKEN: ${{ secrets.QF_TOKEN }}
-          GITHUB_TOKEN: ${{ github.token }}
           LAUNCH: ${{ steps.upload.outputs.launch }}
+          GITHUB_TOKEN: ${{ github.token }}
 ```
 
 A problem with the comment, such as the missing permission, is a warning and never fails the job. Pull

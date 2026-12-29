@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,7 +50,7 @@ func actionsJob(t *testing.T, handler http.HandlerFunc) map[string]string {
 }
 
 func noGitHub() map[string]string {
-	return map[string]string{"GITHUB_ACTIONS": "", "GITHUB_EVENT_PATH": "", "GITHUB_SHA": "", "GITHUB_TOKEN": "", "GH_TOKEN": ""}
+	return map[string]string{"GITHUB_ACTIONS": "", "GITHUB_EVENT_PATH": "", "GITHUB_SHA": "", "GITHUB_TOKEN": ""}
 }
 
 func TestLaunchSummary_PrintsMarkdown(t *testing.T) {
@@ -64,7 +65,7 @@ func TestLaunchSummary_PrintsMarkdown(t *testing.T) {
 // Every page is read when browsers are named: a test's other browsers can be on a later one.
 func TestLaunchSummary_ReadsEveryPageForBrowsers(t *testing.T) {
 	res := runQF(t, launchAPI("browser N.", 25), noGitHub(), "launch", "summary", "88")
-	if res.exit != exitOK || !strings.Contains(res.stdout, "`browser 24.`") || strings.Contains(res.stdout, "more failure") {
+	if res.exit != exitOK || !strings.Contains(res.stdout, "`browser 9.`, 15 more |") || strings.Contains(res.stdout, "more failure") {
 		t.Errorf("exit %d, stdout:\n%s", res.exit, res.stdout)
 	}
 }
@@ -102,6 +103,30 @@ func TestLaunchSummary_CommentProblemIsAWarning(t *testing.T) {
 	}
 	if !strings.Contains(res.stderr, "::warning title=Qualflare::") || !strings.Contains(res.stderr, "pull-requests: write") {
 		t.Errorf("stderr: %s", res.stderr)
+	}
+}
+
+// One job can upload to two projects; each keeps its own comment.
+func TestLaunchSummary_OneCommentPerProject(t *testing.T) {
+	var firstLines []string
+	env := actionsJob(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			var in struct{ Body string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			line, _, _ := strings.Cut(in.Body, "\n")
+			firstLines = append(firstLines, line)
+		}
+		_, _ = w.Write([]byte(`[]`))
+	})
+	env["QF_TOKEN"] = "qf_test_token"
+	for _, project := range []string{"web", "mobile", "web"} {
+		res := runQFWith(t, runOpts{handler: launchAPI("", 1), env: env, args: []string{project, "launch", "summary", "88", "--github-comment"}})
+		if res.exit != exitOK {
+			t.Fatalf("exit %d, stderr: %s", res.exit, res.stderr)
+		}
+	}
+	if len(firstLines) != 3 || firstLines[0] == firstLines[1] || firstLines[0] != firstLines[2] {
+		t.Errorf("hidden lines: %q", firstLines)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"qualflare-cli/internal/version"
 )
@@ -39,7 +40,8 @@ type Job struct {
 	pr      int64
 	sha     string // the commit GitHub checked out: for a pull request, a merge commit
 	headSHA string // the pull request's own newest commit
-	name    string // "<workflow> / <job>"
+	name    string // "<workflow> / <job>", for people
+	keyName string // the workflow's file and the job: two workflows can have the same name
 	run     run
 }
 
@@ -63,9 +65,13 @@ func JobFromEnv(env func(string) string, readFile func(string) ([]byte, error)) 
 		sha:    env("GITHUB_SHA"),
 		name:   strings.Trim(env("GITHUB_WORKFLOW")+" / "+env("GITHUB_JOB"), " /"),
 	}
-	if j.token == "" {
-		j.token = strings.TrimSpace(env("GH_TOKEN"))
+	// owner/repo/.github/workflows/ci.yml@refs/pull/12/merge. Run numbers count per file, so
+	// comparing them is right only between runs of one file.
+	workflow, _, _ := strings.Cut(env("GITHUB_WORKFLOW_REF"), "@")
+	if workflow == "" {
+		workflow = env("GITHUB_WORKFLOW")
 	}
+	j.keyName = workflow + "\x00" + env("GITHUB_JOB")
 	if j.apiURL == "" {
 		j.apiURL = "https://api.github.com"
 	}
@@ -123,7 +129,7 @@ var marker = regexp.MustCompile(`^<!-- qualflare key=([0-9a-f]{16}) run=(\d+) at
 // key tells the comments of one pull request apart: by workflow, job, and whatever else the
 // caller names.
 func (j Job) key(names []string) string {
-	sum := sha256.Sum256([]byte(strings.Join(append([]string{j.name}, names...), "\x00")))
+	sum := sha256.Sum256([]byte(strings.Join(append([]string{j.keyName}, names...), "\x00")))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -240,17 +246,16 @@ func (j Job) do(ctx context.Context, method, path string, in, out any) error {
 		return fmt.Errorf("could not read GitHub's answer: %w", err)
 	}
 	switch {
-	case resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0",
+	case resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""),
 		resp.StatusCode == http.StatusTooManyRequests:
 		return errors.New("GitHub's rate limit is reached")
 	case resp.StatusCode == http.StatusUnauthorized:
 		return errors.New("GitHub refused the token (401)")
 	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusNotFound:
-		return fmt.Errorf("the job's token may not comment on pull requests (%d). "+
-			"Add \"pull-requests: write\" to the job's permissions. "+
-			"A pull request from a fork never gets this right", resp.StatusCode)
+		return fmt.Errorf("GitHub refused it (%s). If the job has no \"pull-requests: write\" permission, add it. "+
+			"A pull request from a fork never gets this right", reason(resp.StatusCode, data))
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return fmt.Errorf("GitHub answered %d", resp.StatusCode)
+		return fmt.Errorf("GitHub answered %s", reason(resp.StatusCode, data))
 	}
 	if out == nil {
 		return nil
@@ -259,4 +264,20 @@ func (j Job) do(ctx context.Context, method, path string, in, out any) error {
 		return errors.New("GitHub's answer could not be read")
 	}
 	return nil
+}
+
+// reason is the status with GitHub's own message on one line, for example
+// "403 Resource not accessible by integration".
+func reason(status int, body []byte) string {
+	var answer struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(body, &answer)
+	message := strings.Join(strings.FieldsFunc(answer.Message, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if runes := []rune(message); len(runes) > 200 {
+		message = string(runes[:200]) + "…"
+	}
+	return strings.TrimSpace(strconv.Itoa(status) + " " + message)
 }

@@ -17,12 +17,18 @@ const secret = "ghs_not_a_real_token"
 type fakeGitHub struct {
 	comments []comment
 	status   int // answers every request with it when set
+	header   map[string]string
+	message  string
 	writes   []string
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if f.status != 0 {
+		for k, v := range f.header {
+			w.Header().Set(k, v)
+		}
 		w.WriteHeader(f.status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": f.message})
 		return
 	}
 	if r.Header.Get("Authorization") != "Bearer "+secret {
@@ -64,7 +70,7 @@ func jobFor(t *testing.T, f *fakeGitHub, runNumber, attempt string, extra map[st
 	t.Cleanup(srv.Close)
 	env := map[string]string{
 		"GITHUB_API_URL": srv.URL, "GITHUB_TOKEN": secret, "GITHUB_REPOSITORY": "acme/shop", "GITHUB_SHA": "mergesha",
-		"GITHUB_WORKFLOW": "CI", "GITHUB_JOB": "e2e", "GITHUB_RUN_NUMBER": runNumber, "GITHUB_RUN_ATTEMPT": attempt, "GITHUB_EVENT_PATH": "event.json",
+		"GITHUB_WORKFLOW": "CI", "GITHUB_WORKFLOW_REF": "acme/shop/.github/workflows/ci.yml@refs/pull/12/merge", "GITHUB_JOB": "e2e", "GITHUB_RUN_NUMBER": runNumber, "GITHUB_RUN_ATTEMPT": attempt, "GITHUB_EVENT_PATH": "event.json",
 	}
 	for k, v := range extra {
 		env[k] = v
@@ -111,8 +117,13 @@ func TestUpsert_SeparateComments(t *testing.T) {
 	upsert(t, jobFor(t, f, "7", "1", map[string]string{"GITHUB_JOB": "unit"}), "unit")
 	upsert(t, jobFor(t, f, "7", "1", nil), "matrix", "myapp", "ubuntu")
 	upsert(t, jobFor(t, f, "7", "1", nil), "matrix", "myapp", "windows")
-	if len(f.comments) != 4 {
-		t.Errorf("%d comments, want 4", len(f.comments))
+	// Another file with the same name counts its runs on its own, so its run 1 is not old.
+	other := map[string]string{"GITHUB_WORKFLOW_REF": "acme/shop/.github/workflows/nightly.yml@refs/pull/12/merge"}
+	if got := upsert(t, jobFor(t, f, "1", "1", other), "nightly"); got != Created {
+		t.Errorf("a second workflow with the same name: %v, want Created", got)
+	}
+	if len(f.comments) != 5 {
+		t.Errorf("%d comments, want 5", len(f.comments))
 	}
 }
 
@@ -152,7 +163,6 @@ func TestUpsert_Errors(t *testing.T) {
 		"bad token":     {401, nil, "refused the token"},
 		"rate limit":    {429, nil, "rate limit"},
 		"GitHub down":   {502, nil, "answered 502"},
-		"redirect":      {301, nil, "answered 301"},
 		"no token":      {0, map[string]string{"GITHUB_TOKEN": ""}, "GITHUB_TOKEN is not set"},
 		"no repository": {0, map[string]string{"GITHUB_REPOSITORY": "../x"}, "GITHUB_REPOSITORY"},
 		"plain http":    {0, map[string]string{"GITHUB_API_URL": "http://github.example.com"}, "https://"},
@@ -166,6 +176,32 @@ func TestUpsert_Errors(t *testing.T) {
 				t.Error("the error holds the token")
 			}
 		})
+	}
+}
+
+// GitHub also answers 403 for things a permission does not fix.
+func TestUpsert_ForbiddenSaysWhy(t *testing.T) {
+	slow := &fakeGitHub{status: 403, header: map[string]string{"Retry-After": "60", "X-RateLimit-Remaining": "4000"}}
+	if _, err := jobFor(t, slow, "7", "1", nil).Upsert(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "rate limit") || strings.Contains(err.Error(), "permission") {
+		t.Errorf("secondary rate limit: %v", err)
+	}
+	locked := &fakeGitHub{status: 403, message: "Issue is\nlocked"}
+	if _, err := jobFor(t, locked, "7", "1", nil).Upsert(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "403 Issue is locked") {
+		t.Errorf("locked: %v", err)
+	}
+}
+
+// The token goes to GitHub's API and nowhere else, also when an answer points elsewhere.
+func TestUpsert_FollowsNoRedirect(t *testing.T) {
+	reached := false
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer elsewhere.Close()
+	f := &fakeGitHub{status: 302, header: map[string]string{"Location": elsewhere.URL}}
+	if _, err := jobFor(t, f, "7", "1", nil).Upsert(context.Background(), "x"); err == nil || reached {
+		t.Errorf("err = %v, followed = %v", err, reached)
 	}
 }
 
