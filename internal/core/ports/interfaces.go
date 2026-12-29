@@ -57,7 +57,7 @@ type ParserFactory interface {
 type ReportSender interface {
 	// SendReport sends a report to the API and returns the launch's sequence
 	// number from the server's answer, or 0 when the answer carries none.
-	SendReport(ctx context.Context, report *domain.Launch) (launchSeq int64, err error)
+	SendReport(ctx context.Context, report *domain.Launch) (LaunchRef, error)
 	// UploadVideo uploads a local video file via the presigned-URL flow
 	// (POST /api/v1/attachments/upload-url, then PUT the bytes) and returns
 	// the resulting storageKey and the file's byte size.
@@ -188,16 +188,24 @@ func (e *ParseError) Unwrap() error { return e.Err }
 // Is makes every ParseError an ErrParse.
 func (e *ParseError) Is(target error) bool { return target == ErrParse }
 
+// LaunchRef names the launch an upload created. Seq is 0 and URL is "" when the
+// server's answer has none.
+type LaunchRef struct {
+	Seq int64
+	URL string // opens the launch in the Qualflare app
+}
+
 // UploadSummary is what one collect run sent: the launch's sequence number
-// (0 when there is none) and the test counts summed over every suite. The JSON
+// (0 when there is none), its link (absent when there is none) and the test counts summed over every suite. The JSON
 // names are the `collect --output json` line.
 type UploadSummary struct {
-	Launch  int64 `json:"launch"`
-	Total   int   `json:"total"`
-	Passed  int   `json:"passed"`
-	Failed  int   `json:"failed"`
-	Skipped int   `json:"skipped"`
-	Errors  int   `json:"errors"`
+	Launch  int64  `json:"launch"`
+	URL     string `json:"url,omitempty"`
+	Total   int    `json:"total"`
+	Passed  int    `json:"passed"`
+	Failed  int    `json:"failed"`
+	Skipped int    `json:"skipped"`
+	Errors  int    `json:"errors"`
 }
 
 // ValidationResult represents the result of validating a file

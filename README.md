@@ -93,7 +93,7 @@ qf myapp collect report.json --format playwright
 qf myapp collect results.xml --dry-run --output json
 
 # Upload, then print one JSON line on stdout:
-# {"launch":12,"total":48,"passed":46,"failed":2,"skipped":0,"errors":0}
+# {"launch":12,"url":"https://app.qualflare.com/project/…","total":48,"passed":46,"failed":2,"skipped":0,"errors":0}
 qf myapp collect results.xml --output json
 
 # Upload videos and Playwright traces too (opt-in — see below)
@@ -205,12 +205,34 @@ qf myapp cases list --suite 5
 qf myapp plans list
 qf myapp launches list --milestone 3
 qf myapp launch failures 12
+qf myapp launch summary 12
 qf myapp defects list --severity critical,high
 qf myapp overview --days 28
 ```
 
 `launch failures 12` lists the tests that failed in launch 12: the suite, name, tags and error of each,
 and its file and line when the report recorded them.
+
+`launch summary 12` is the exception to JSON: it prints a short Markdown report with the counts, the first
+10 failed tests, their browsers and the link. It has no error texts, because they can hold private data.
+In a GitHub Actions job it can also write the report as a comment on the pull request. The next run of the
+same job updates that comment:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+
+# ...
+      - run: qf myapp launch summary "$LAUNCH" --github-comment >> "$GITHUB_STEP_SUMMARY"
+        env:
+          QF_TOKEN: ${{ secrets.QF_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          LAUNCH: ${{ steps.upload.outputs.launch }}
+```
+
+A problem with the comment, such as the missing permission, is a warning and never fails the job. Pull
+requests from forks get no comment. In a matrix, give each job its own comment with `--comment-name`.
 
 Run `qf myapp <command> --help` for pagination, filtering, and sorting options.
 
@@ -281,6 +303,7 @@ subscription, a rejected report, network errors and server errors.
 | `qf <id> validate [files...]` | Parse and validate without uploading |
 | `qf <id> suites\|cases\|plans\|launches\|defects\|clusters\|milestones ...` | Read project data |
 | `qf <id> launch failures <seq> [--page N]` | The failed tests of one launch and why they failed, 20 per page |
+| `qf <id> launch summary <seq> [--github-comment] [--comment-name NAME]` | A short Markdown report of one launch, also as a comment on a GitHub pull request |
 | `qf <id> overview [--days 7\|28]` | The dashboard's six numbers (success rate, flake rate, launch p90, automation, defects opened, launches) with their change and daily values |
 
 Run `qf <command> --help` for flags and examples.

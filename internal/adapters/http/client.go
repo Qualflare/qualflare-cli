@@ -233,9 +233,9 @@ func (c *Client) Close() {
 	_ = c.resty.Close()
 }
 
-// SendReport sends a report to the API and returns the launch's `seq` from the
-// success body, or 0 when the body has none.
-func (c *Client) SendReport(ctx context.Context, report *domain.Launch) (int64, error) {
+// SendReport sends a report to the API and returns the launch the success
+// body names, which is empty when the body names none.
+func (c *Client) SendReport(ctx context.Context, report *domain.Launch) (ports.LaunchRef, error) {
 	reqURL := c.endpoint + apiBasePath + "/collect"
 	if c.config.IsVerbose() {
 		fmt.Fprintf(os.Stderr, "POST %s\n", reqURL) // diagnostics on stderr (BUG-04)
@@ -253,7 +253,7 @@ func (c *Client) SendReport(ctx context.Context, report *domain.Launch) (int64, 
 		return req
 	})
 	if err != nil {
-		return 0, requestError("send", "failed to send request", err)
+		return ports.LaunchRef{}, requestError("send", "failed to send request", err)
 	}
 
 	if resp.IsStatusSuccess() {
@@ -265,23 +265,36 @@ func (c *Client) SendReport(ctx context.Context, report *domain.Launch) (int64, 
 		for _, reason := range parseCollectWarnings(resp.Bytes()) {
 			fmt.Fprintf(c.warn, "warning: %s\n", reason)
 		}
-		return parseLaunchSeq(resp.Bytes()), nil
+		return parseLaunch(resp.Bytes()), nil
 	}
 
-	return 0, c.buildAPIError("send", resp)
+	return ports.LaunchRef{}, c.buildAPIError("send", resp)
 }
 
-// parseLaunchSeq returns the `seq` of a /collect success body, or 0 for a body
-// without a readable one. Read apart from the warnings so a malformed seq does
-// not hide them, and like them it never errors: the upload already succeeded.
-func parseLaunchSeq(body []byte) int64 {
-	var parsed struct {
+// parseLaunch returns the launch a /collect success body names. What can't be read
+// stays empty. Read apart from the warnings so a malformed seq does not hide them, and
+// like them it never errors: the upload already succeeded.
+func parseLaunch(body []byte) ports.LaunchRef {
+	var seq struct {
 		Seq int64 `json:"seq"`
 	}
-	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Seq < 0 {
-		return 0
+	if err := json.Unmarshal(body, &seq); err != nil || seq.Seq <= 0 {
+		return ports.LaunchRef{}
 	}
-	return parsed.Seq
+	var link struct {
+		URL string `json:"url"`
+	}
+	// Apart from seq, so that a url of another type does not lose the launch number.
+	if err := json.Unmarshal(body, &link); err != nil || !isWebURL(link.URL) {
+		link.URL = ""
+	}
+	return ports.LaunchRef{Seq: seq.Seq, URL: link.URL}
+}
+
+// isWebURL reports whether s is an http(s) address that is safe to print on one line.
+func isWebURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && !strings.ContainsFunc(s, unicode.IsSpace)
 }
 
 // parseCollectWarnings returns the reasons from the `warnings` list of a /collect
