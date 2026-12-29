@@ -36,7 +36,7 @@ npm install -g @qualflare/cli
 docker run --rm ghcr.io/qualflare/qf version
 
 # Also on Docker Hub — pin a version for reproducible CI
-docker run --rm docker.io/qualflare/qf:0.10.0 version
+docker run --rm docker.io/qualflare/qf:0.11.0 version
 ```
 
 To collect results from a pipeline, mount your workspace and pass your token — see [CI/CD](#cicd) for the full flow.
