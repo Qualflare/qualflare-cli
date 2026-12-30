@@ -27,6 +27,9 @@ func (l *launchClient) Get(_ context.Context, path string, params url.Values) (j
 	if page := params.Get("page"); page != "" {
 		key += "?page=" + page
 	}
+	if branch := params.Get("compareWith"); branch != "" {
+		key += "&compareWith=" + branch
+	}
 	l.asked = append(l.asked, key)
 	body, ok := l.bodies[key]
 	if !ok {
@@ -58,7 +61,7 @@ func summaryOf(t *testing.T, bodies map[string]string, args ...string) (stdout, 
 // outsideActions clears what a CI job running these tests has set.
 func outsideActions(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"GITHUB_ACTIONS", "GITHUB_EVENT_PATH", "GITHUB_TOKEN", "GITHUB_SHA"} {
+	for _, k := range []string{"GITHUB_ACTIONS", "GITHUB_EVENT_PATH", "GITHUB_TOKEN", "GITHUB_SHA", "GITHUB_BASE_REF"} {
 		t.Setenv(k, "")
 	}
 }
@@ -155,5 +158,52 @@ func TestLaunchSummary_Comment(t *testing.T) {
 				t.Errorf("wrote %q, warnings %q", wrote, warnings)
 			}
 		})
+	}
+}
+
+func TestLaunchSummary_ComparesWithABranch(t *testing.T) {
+	const (
+		launch = `{"seq":7,"branch":"feature","totalCount":3,"passedCount":1,"failedCount":2}`
+		one    = `{"items":[{"caseSeq":1,"caseName":"pays","history":{"lastStatus":"failed","results":3,"failed":1,"flaky":0}}],"paging":{"pages":2}}`
+		two    = `{"items":[{"caseSeq":2,"caseName":"sorts","history":{"lastStatus":"passed","results":3,"failed":0,"flaky":0}}],"paging":{"pages":2}}`
+	)
+	for name, tc := range map[string]struct {
+		baseRef string
+		args    []string
+		want    string
+	}{
+		"the launch's own branch":   {"", nil, "feature"},
+		"the pull request's target": {"develop", nil, "develop"},
+		"the branch that was named": {"develop", []string{"--compare-with", "main"}, "main"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outsideActions(t)
+			t.Setenv("GITHUB_BASE_REF", tc.baseRef)
+			out, warnings, _, err := summaryOf(t, map[string]string{
+				"/launch/7": launch,
+				"/launch/7/failures?page=1&compareWith=" + tc.want: one,
+				"/launch/7/failures?page=2&compareWith=" + tc.want: two,
+			}, append([]string{"7"}, tc.args...)...)
+			if err != nil || warnings != "" {
+				t.Fatalf("err %v, warnings %q", err, warnings)
+			}
+			if !strings.Contains(out, "2 of 3 tests failed, 1 new**") || !strings.Contains(out, "| Failed test | On `"+tc.want+"` |\n|---|---|\n| `sorts` |") {
+				t.Errorf("stdout:\n%s", out)
+			}
+		})
+	}
+}
+
+// The developer still gets the report when the comparison fails, on any page.
+func TestLaunchSummary_WithoutTheComparison(t *testing.T) {
+	outsideActions(t)
+	out, warnings, _, err := summaryOf(t, map[string]string{
+		"/launch/7": failedLaunch,
+		"/launch/7/failures?page=1&compareWith=main": pageOne,
+		"/launch/7/failures?page=1":                  pageOne,
+		"/launch/7/failures?page=2":                  pageTwo,
+	}, "7", "--compare-with", "main")
+	if err != nil || !strings.Contains(out, "| `pays` | `firefox`, `webkit` | – |") || !strings.Contains(warnings, "which failures are new") {
+		t.Errorf("err %v, warnings %q, stdout:\n%s", err, warnings, out)
 	}
 }

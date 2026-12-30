@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +21,8 @@ import (
 )
 
 const (
-	// maxFailurePages bounds the pages read to name every browser a test failed in.
+	// maxFailurePages bounds the pages read to name every browser a test failed in and to
+	// count the new failures.
 	maxFailurePages = 10
 	// commentTimeout is how long GitHub may take in total.
 	commentTimeout = time.Minute
@@ -30,12 +33,17 @@ func (c *CLI) createLaunchSummaryCommand() *cobra.Command {
 	var (
 		comment bool
 		name    string
+		branch  string
 	)
 	cmd := &cobra.Command{
 		Use:   "summary <seq>",
 		Short: "Print a launch as a short Markdown report",
 		Long: "Print a launch as a short Markdown report: the counts, the first " + strconv.Itoa(launchreport.MaxTests) + " failed tests with their browsers, and the link.\n" +
 			"It has no error texts, because they can hold private data.\n\n" +
+			"Each failed test is compared with its own last results on another branch, in the same browser, so\n" +
+			"you can see which failures are new. In a pull request job of GitHub Actions that is the branch the\n" +
+			"pull request goes into, elsewhere the launch's own branch, or the one --compare-with names. Only\n" +
+			"launches uploaded before this one count.\n\n" +
 			"With --github-comment, a GitHub Actions job also puts the report on its pull request. The next run\n" +
 			"of the same job updates that comment. The job needs the \"pull-requests: write\" permission and\n" +
 			"GITHUB_TOKEN in its environment. A problem with the comment is a warning, never a failed command.",
@@ -49,15 +57,16 @@ func (c *CLI) createLaunchSummaryCommand() *cobra.Command {
 			if name != "" && !comment {
 				return errors.New("--comment-name needs --github-comment")
 			}
-			return c.runLaunchSummary(cmd.Context(), args[0], comment, name)
+			return c.runLaunchSummary(cmd.Context(), args[0], branch, comment, name)
 		},
 	}
 	cmd.Flags().BoolVar(&comment, "github-comment", false, "Also write or update a comment on the pull request of this GitHub Actions job")
 	cmd.Flags().StringVar(&name, "comment-name", "", "Keep a separate comment under this name, for example for each job of a matrix")
+	cmd.Flags().StringVar(&branch, "compare-with", "", "The branch to compare the failed tests with, for example main")
 	return cmd
 }
 
-func (c *CLI) runLaunchSummary(ctx context.Context, seq string, comment bool, name string) error {
+func (c *CLI) runLaunchSummary(ctx context.Context, seq, branch string, comment bool, name string) error {
 	if c.config.GetAPIKey() == "" {
 		return errors.New(config.NoTokenMessage)
 	}
@@ -66,13 +75,13 @@ func (c *CLI) runLaunchSummary(ctx context.Context, seq string, comment bool, na
 	}
 	readCtx, cancel := context.WithTimeout(ctx, c.config.GetTimeout())
 	defer cancel()
-	launch, failures, err := c.readLaunchReport(readCtx, seq)
+	launch, failures, branch, err := c.readLaunchReport(readCtx, seq, branch)
 	if err != nil {
 		return err
 	}
 
 	job, jobErr := github.JobFromEnv(os.Getenv, os.ReadFile)
-	report := launchreport.Markdown(launch, failures, job.HeadCommit(launch.Commit))
+	report := launchreport.Markdown(launch, failures, job.HeadCommit(launch.Commit), branch)
 	if _, err := fmt.Fprint(os.Stdout, report); err != nil {
 		return err
 	}
@@ -118,25 +127,45 @@ func (c *CLI) warnJob(message string) {
 	c.warn(message)
 }
 
-func (c *CLI) readLaunchReport(ctx context.Context, seq string) (launchreport.Launch, []launchreport.Failure, error) {
+// readLaunchReport reads the launch and its failures, compared with a branch: the given one,
+// the pull request's target, or the launch's own. It returns the branch it compared with.
+func (c *CLI) readLaunchReport(ctx context.Context, seq, branch string) (launchreport.Launch, []launchreport.Failure, string, error) {
 	var launch launchreport.Launch
 	path := fmt.Sprintf(apiV1+"/launch/%s", pathArg(seq))
 	data, err := c.apiClient.Get(ctx, path, url.Values{})
 	if err != nil {
-		return launch, nil, err
+		return launch, nil, "", err
 	}
 	if err := json.Unmarshal(data, &launch); err != nil {
-		return launch, nil, fmt.Errorf("could not read the launch: %w", err)
+		return launch, nil, "", fmt.Errorf("could not read the launch: %w", err)
 	}
 	if launch.Failing() == 0 {
-		return launch, nil, nil
+		return launch, nil, "", nil
 	}
 
+	branch = cmp.Or(branch, os.Getenv("GITHUB_BASE_REF"), launch.Branch)
+	failures, err := c.readLaunchFailures(ctx, path, branch)
+	if err != nil && branch != "" {
+		// The report matters more than the comparison.
+		compareErr := err
+		branch = ""
+		if failures, err = c.readLaunchFailures(ctx, path, ""); err == nil {
+			c.warnJob(fmt.Sprintf("the report doesn't say which failures are new: %v", compareErr))
+		}
+	}
+	return launch, failures, branch, err
+}
+
+func (c *CLI) readLaunchFailures(ctx context.Context, path, branch string) ([]launchreport.Failure, error) {
 	var failures []launchreport.Failure
 	for page := 1; page <= maxFailurePages; page++ {
-		data, err := c.apiClient.Get(ctx, path+"/failures", url.Values{"page": {strconv.Itoa(page)}})
+		params := url.Values{"page": {strconv.Itoa(page)}}
+		if branch != "" {
+			params.Set("compareWith", branch)
+		}
+		data, err := c.apiClient.Get(ctx, path+"/failures", params)
 		if err != nil {
-			return launch, nil, err
+			return nil, err
 		}
 		var list struct {
 			Items  []launchreport.Failure `json:"items"`
@@ -145,21 +174,18 @@ func (c *CLI) readLaunchReport(ctx context.Context, seq string) (launchreport.La
 			} `json:"paging"`
 		}
 		if err := json.Unmarshal(data, &list); err != nil {
-			return launch, nil, fmt.Errorf("could not read the failed tests: %w", err)
+			return nil, fmt.Errorf("could not read the failed tests: %w", err)
 		}
 		failures = append(failures, list.Items...)
-		if page >= list.Paging.Pages || !namesBrowser(failures) {
-			break // without browsers, the first page already has every test the report names
+		if page >= list.Paging.Pages || !needsEveryPage(failures) {
+			break // the first page already has every test the report names
 		}
 	}
-	return launch, failures, nil
+	return failures, nil
 }
 
-func namesBrowser(failures []launchreport.Failure) bool {
-	for _, f := range failures {
-		if f.Browser != "" {
-			return true
-		}
-	}
-	return false
+// needsEveryPage is whether a later page can change what the report says about the first
+// tests: their other browsers, or that a later one is new and belongs before them.
+func needsEveryPage(failures []launchreport.Failure) bool {
+	return slices.ContainsFunc(failures, func(f launchreport.Failure) bool { return f.Browser != "" || f.History != nil })
 }

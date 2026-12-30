@@ -215,6 +215,21 @@ and its file and line when the report recorded them.
 
 `launch summary 12` is the exception to JSON: it prints a short Markdown report with the counts, the first
 10 failed tests, their browsers and the link. It has no error texts, because they can hold private data.
+
+It also says which failures are new. Each failed test is compared with its own last 10 results on another
+branch, in the same browser:
+
+| In the report | On that branch, the test |
+|---|---|
+| **passed: new** | passed every time |
+| failed 3 of the last 10 | passed the last time, but is unstable |
+| also fails | failed the last time |
+| no result yet | has no result in the last 50 launches |
+
+In a pull request job of GitHub Actions, that is the branch the pull request goes into. Elsewhere it is the
+launch's own branch. `--compare-with main` picks another one. It needs launches of that branch, so upload
+the results of your `main` runs too.
+
 In a GitHub Actions job it can also write the report as a comment on the pull request. The next run of the
 same job updates that comment:
 
@@ -313,7 +328,7 @@ subscription, a rejected report, network errors and server errors.
 | `qf <id> validate [files...]` | Parse and validate without uploading |
 | `qf <id> suites\|cases\|plans\|launches\|defects\|clusters\|milestones ...` | Read project data |
 | `qf <id> launch failures <seq> [--page N]` | The failed tests of one launch and why they failed, 20 per page |
-| `qf <id> launch summary <seq> [--github-comment] [--comment-name NAME]` | A short Markdown report of one launch, also as a comment on a GitHub pull request |
+| `qf <id> launch summary <seq> [--compare-with BRANCH] [--github-comment] [--comment-name NAME]` | A short Markdown report of one launch and its new failures, also as a comment on a GitHub pull request |
 | `qf <id> overview [--days 7\|28]` | The dashboard's six numbers (success rate, flake rate, launch p90, automation, defects opened, launches) with their change and daily values |
 
 Run `qf <command> --help` for flags and examples.

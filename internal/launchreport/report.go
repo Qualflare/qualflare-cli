@@ -5,6 +5,7 @@ package launchreport
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -23,6 +24,7 @@ const (
 type Launch struct {
 	Seq          int64  `json:"seq"`
 	URL          string `json:"url"`
+	Branch       string `json:"branch"`
 	Commit       string `json:"commit"`
 	TotalCount   int64  `json:"totalCount"`
 	PassedCount  int64  `json:"passedCount"`
@@ -48,6 +50,54 @@ type Failure struct {
 	CaseName  string   `json:"caseName"`
 	Browser   string   `json:"browser"`
 	PassedIn  []string `json:"passedIn"`
+	History   *History `json:"history"`
+}
+
+// History is how the test did before on the branch the launch is compared with, in the same
+// browser: nil when the launch was not compared.
+type History struct {
+	LastStatus string `json:"lastStatus"`
+	Results    int    `json:"results"`
+	Failed     int    `json:"failed"`
+	Flaky      int    `json:"flaky"`
+}
+
+// verdict says whether a failure is new. The order is the order of the table's rows: what the
+// reader should look at comes first.
+type verdict int
+
+const (
+	isNew     verdict = iota // it passed every time
+	noResult                 // it never ran there, so nothing is known
+	unstable                 // it passed the last time, but failed or was flaky before
+	alsoFails                // it failed the last time
+)
+
+func (h *History) verdict() verdict {
+	switch {
+	case h == nil || h.Results == 0:
+		return noResult
+	case h.LastStatus != "passed":
+		return alsoFails
+	case h.Failed > 0 || h.Flaky > 0:
+		return unstable
+	}
+	return isNew
+}
+
+func (h *History) String() string {
+	switch h.verdict() {
+	case isNew:
+		return "**passed: new**"
+	case alsoFails:
+		return "also fails"
+	case unstable:
+		if h.Failed > 0 {
+			return fmt.Sprintf("failed %d of the last %d", h.Failed, h.Results)
+		}
+		return fmt.Sprintf("flaky in %d of the last %d", h.Flaky, h.Results)
+	}
+	return "no result yet"
 }
 
 // failedTest is one test with every browser it failed in.
@@ -56,21 +106,33 @@ type failedTest struct {
 	failedIn []string
 	passedIn []string
 	results  int64
+	verdict  verdict
+	// before is each failed browser's History, the browser's name in front ("" when unknown).
+	before []browserHistory
 }
 
-// Markdown is the report. commit overrides the launch's own commit when it is not "".
-func Markdown(l Launch, failures []Failure, commit string) string {
+type browserHistory struct{ browser, history string }
+
+// Markdown is the report. commit overrides the launch's own commit when it is not "". branch
+// is the one the failures' History is about.
+func Markdown(l Launch, failures []Failure, commit, branch string) string {
 	if commit == "" {
 		commit = l.Commit
+	}
+	if !compared(failures) {
+		branch = ""
 	}
 	failing := l.Failing()
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "**Qualflare: %s** · %s\n", headline(l), launchLink(l))
+	fmt.Fprintf(&b, "**Qualflare: %s%s** · %s\n", headline(l), newFailures(l, failures, branch), launchLink(l))
 	tests := group(failures)
+	if branch != "" {
+		slices.SortStableFunc(tests, func(a, b failedTest) int { return int(a.verdict - b.verdict) })
+	}
 	if failing > 0 && len(tests) > 0 {
 		b.WriteString("\n")
-		writeTable(&b, tests[:min(len(tests), MaxTests)])
+		writeTable(&b, tests[:min(len(tests), MaxTests)], branch)
 		shown := int64(0)
 		for _, t := range tests[:min(len(tests), MaxTests)] {
 			shown += t.results
@@ -83,6 +145,32 @@ func Markdown(l Launch, failures []Failure, commit string) string {
 		b.WriteString("\n" + details + "\n")
 	}
 	return b.String()
+}
+
+// compared is whether any of the tests has a result on the other branch. Without one, saying
+// "no result yet" for every test would be noise.
+func compared(failures []Failure) bool {
+	return slices.ContainsFunc(failures, func(f Failure) bool { return f.History != nil && f.History.Results > 0 })
+}
+
+// newFailures is the part of the headline about new failures. It is "" when they can't be
+// counted, because not every failure was read. "none new" needs every test to fail on the
+// other branch too: a test without a result there may well be one this change broke.
+func newFailures(l Launch, failures []Failure, branch string) string {
+	if branch == "" || int64(len(failures)) < l.Failing() {
+		return ""
+	}
+	count := map[verdict]int{}
+	for _, f := range failures {
+		count[f.History.verdict()]++
+	}
+	switch {
+	case count[isNew] > 0:
+		return fmt.Sprintf(", %d new", count[isNew])
+	case count[alsoFails] == len(failures):
+		return ", none new"
+	}
+	return ""
 }
 
 func headline(l Launch) string {
@@ -150,9 +238,13 @@ func group(failures []Failure) []failedTest {
 		if !seen {
 			i = len(tests)
 			at[k] = i
-			tests = append(tests, failedTest{name: testName(f), passedIn: f.PassedIn})
+			tests = append(tests, failedTest{name: testName(f), passedIn: f.PassedIn, verdict: alsoFails})
 		}
 		tests[i].results++
+		tests[i].verdict = min(tests[i].verdict, f.History.verdict())
+		if h := (browserHistory{f.Browser, f.History.String()}); !slices.Contains(tests[i].before, h) {
+			tests[i].before = append(tests[i].before, h)
+		}
 		if f.Browser != "" && !contains(tests[i].failedIn, f.Browser) {
 			tests[i].failedIn = append(tests[i].failedIn, f.Browser)
 		}
@@ -176,18 +268,28 @@ func testName(f Failure) string {
 	return f.SuiteName + " › " + f.CaseName
 }
 
-func writeTable(b *strings.Builder, tests []failedTest) {
+// writeTable lists the tests. The columns about browsers and about the other branch are there
+// only when they have something to say.
+func writeTable(b *strings.Builder, tests []failedTest, branch string) {
 	browsers := false
 	for _, t := range tests {
 		browsers = browsers || len(t.failedIn) > 0
 	}
-	if !browsers {
+	if !browsers && branch == "" {
 		for _, t := range tests {
 			fmt.Fprintf(b, "- %s\n", Code(t.name))
 		}
 		return
 	}
-	b.WriteString("| Failed test | Failed in | Passed in |\n|---|---|---|\n")
+	header := []string{"Failed test"}
+	if browsers {
+		header = append(header, "Failed in", "Passed in")
+	}
+	if branch != "" {
+		header = append(header, "On "+Code(branch))
+	}
+	writeRow(b, header)
+	b.WriteString("|" + strings.Repeat("---|", len(header)) + "\n")
 	for _, t := range tests {
 		// A browser can be in both lists when a test ran twice in it: it failed there.
 		var passed []string
@@ -196,8 +298,40 @@ func writeTable(b *strings.Builder, tests []failedTest) {
 				passed = append(passed, p)
 			}
 		}
-		fmt.Fprintf(b, "| %s | %s | %s |\n", Code(t.name), codeList(t.failedIn), codeList(passed))
+		row := []string{Code(t.name)}
+		if browsers {
+			row = append(row, codeList(t.failedIn), codeList(passed))
+		}
+		if branch != "" {
+			row = append(row, t.beforeCell())
+		}
+		writeRow(b, row)
 	}
+}
+
+func writeRow(b *strings.Builder, cells []string) {
+	b.WriteString("| " + strings.Join(cells, " | ") + " |\n")
+}
+
+// beforeCell is the test's history once when it is the same in every browser it failed in,
+// and otherwise once per browser.
+func (t failedTest) beforeCell() string {
+	same := !slices.ContainsFunc(t.before, func(h browserHistory) bool { return h.history != t.before[0].history })
+	if same {
+		return t.before[0].history
+	}
+	var out []string
+	for _, h := range t.before[:min(len(t.before), maxBrowsers)] {
+		if h.browser == "" {
+			out = append(out, h.history)
+			continue
+		}
+		out = append(out, Code(h.browser)+" "+h.history)
+	}
+	if more := len(t.before) - maxBrowsers; more > 0 {
+		out = append(out, fmt.Sprintf("%d more", more))
+	}
+	return strings.Join(out, ", ")
 }
 
 func codeList(names []string) string {
