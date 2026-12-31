@@ -108,6 +108,8 @@ type ConfigProvider interface {
 	GetBranch() string
 	GetCommit() string
 	GetCommitMessage() string
+	// GetCIRun is the CI run this command runs in, the zero value outside of one.
+	GetCIRun() domain.CIRun
 
 	// Retry settings
 	GetRetryConfig() (retryMax int, baseDelay, maxDelay time.Duration)
