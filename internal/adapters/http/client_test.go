@@ -45,6 +45,7 @@ func (c *stubConfig) GetCLIVersion() string               { return "test" }
 func (c *stubConfig) GetBranch() string                   { return "main" }
 func (c *stubConfig) GetCommit() string                   { return "abc123" }
 func (c *stubConfig) GetCommitMessage() string            { return "" }
+func (c *stubConfig) GetCIRun() domain.CIRun              { return domain.CIRun{} }
 func (c *stubConfig) GetRetryConfig() (int, time.Duration, time.Duration) {
 	maxDelay := c.maxDelay
 	if maxDelay == 0 {

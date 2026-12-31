@@ -280,6 +280,13 @@ const (
 	StatusAborted Status = "aborted"
 )
 
+// CIRun is the CI run a command runs in.
+type CIRun struct {
+	URL      string // without the attempt
+	Attempt  string // "2" for the first re-run, "" for the first attempt
+	PRNumber int32  // 0 when the run is not for a pull request
+}
+
 // Launch represents the complete test launch/run
 type Launch struct {
 	Framework string `json:"framework"`
@@ -301,9 +308,10 @@ type Launch struct {
 	Milestone   int64  `json:"milestone,omitempty"`
 
 	// CI pipeline metadata, from the report being uploaded -- every native
-	// reporter detects its CI and writes these four. The CLI does not detect CI
-	// itself: it may run somewhere other than where the tests did, and the
-	// report is the thing that knows. Names, types and limits mirror the API's
+	// reporter detects its CI and writes these four. The report is the thing
+	// that knows: the CLI may run somewhere other than where the tests did, so
+	// it fills in the run and the pull request only for a report that names no
+	// run, or the very run it is in (see CIRun). Names, types and limits mirror the API's
 	// launch.Collect (ciProvider max 64, ciBuildNumber max 128, ciRunUrl a URL
 	// max 2048, ciPrNumber >= 1); values that would fail that validation are
 	// dropped on the way in, because a 422 rejects the whole launch.

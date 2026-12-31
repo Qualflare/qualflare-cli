@@ -70,6 +70,8 @@ type Config struct {
 	// Git information
 	Branch string
 	Commit string
+	// CIRun is the CI run this command runs in, for a report that doesn't name its own.
+	CIRun domain.CIRun
 	// CommitMessage is the full message of Commit; the server keeps its first line.
 	CommitMessage string
 
@@ -275,7 +277,7 @@ func envBool(dst *bool, key string) {
 
 // DetectGit fills Branch/Commit from the local git repo when CI env vars did not
 // already supply them, and fills CommitMessage from the environment, GitHub's event
-// file or git. It may shell out to `git`, so it is invoked explicitly by the
+// file or git. It also reads the CI run. It may shell out to `git`, so it is invoked explicitly by the
 // `collect` path rather than on every CLI invocation (BUG-39).
 func (c *Config) DetectGit() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -291,6 +293,7 @@ func (c *Config) DetectGit() {
 			return git.CommitMessage(ctx, sha)
 		}, c.Commit)
 	}
+	c.CIRun = detectCIRun(os.Getenv, os.ReadFile)
 }
 
 // SetAPIKey sets the API key
@@ -475,6 +478,11 @@ func (c *Config) GetBranch() string {
 // GetCommit returns the git commit
 func (c *Config) GetCommit() string {
 	return c.Commit
+}
+
+// GetCIRun returns the CI run this command runs in, or the zero value outside of one
+func (c *Config) GetCIRun() domain.CIRun {
+	return c.CIRun
 }
 
 // GetCommitMessage returns the full message of the git commit, or "" when unknown

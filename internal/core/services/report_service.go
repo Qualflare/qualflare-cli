@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -1067,6 +1068,9 @@ func (s *ReportService) createReport(testSuites []domain.Suite, framework domain
 	}
 
 	ci := takeCIMetadata(launchProps)
+	if !namesCI(testSuites) || ci.runURL != "" {
+		ci.fillFrom(s.config.GetCIRun())
+	}
 	// The CI keys are a carry channel, not suite data: unlike platform and
 	// browser they describe the run as a whole, so leaving copies on every suite
 	// would show the same build number on each one.
@@ -1108,6 +1112,39 @@ type ciMetadata struct {
 	buildNumber string
 	runURL      string
 	prNumber    *int32
+}
+
+// namesCI reports whether a file of the upload brought CI details of its own. Files that
+// disagree promote none, and the run they are uploaded from is not the answer to that.
+func namesCI(suites []domain.Suite) bool {
+	for _, suite := range suites {
+		for _, k := range []string{domain.PropCIProvider, domain.PropCIBuildNumber, domain.PropCIRunURL, domain.PropCIPRNumber} {
+			if suite.Properties[k] != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// attemptSuffix ends the address of one attempt of a GitHub Actions run.
+var attemptSuffix = regexp.MustCompile(`/attempts/[0-9]+$`)
+
+// fillFrom adds the run this command runs in, unless the report names another run. A report
+// that already names an attempt keeps it: tests that ran once can be uploaded again.
+func (ci *ciMetadata) fillFrom(run domain.CIRun) {
+	if run.URL == "" || (ci.runURL != "" && attemptSuffix.ReplaceAllString(ci.runURL, "") != run.URL) {
+		return
+	}
+	if ci.runURL == "" || ci.runURL == run.URL {
+		ci.runURL = run.URL
+		if run.Attempt != "" {
+			ci.runURL += "/attempts/" + run.Attempt
+		}
+	}
+	if ci.prNumber == nil && run.PRNumber > 0 {
+		ci.prNumber = &run.PRNumber
+	}
 }
 
 // takeCIMetadata lifts the CI properties a passthrough parser recorded out of the

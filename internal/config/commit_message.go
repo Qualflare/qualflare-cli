@@ -152,7 +152,8 @@ func isTravisPullRequest(v string) bool {
 // githubEvent is the part of the GitHub event payload the CLI reads.
 type githubEvent struct {
 	PullRequest *struct {
-		Title string `json:"title"`
+		Number int32  `json:"number"`
+		Title  string `json:"title"`
 	} `json:"pull_request"`
 	HeadCommit struct {
 		ID      string `json:"id"`
