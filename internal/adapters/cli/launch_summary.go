@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"qualflare-cli/internal/config"
+	"qualflare-cli/internal/core/domain"
 	"qualflare-cli/internal/github"
 	"qualflare-cli/internal/launchreport"
 )
@@ -38,7 +39,7 @@ func (c *CLI) createLaunchSummaryCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "summary <seq>",
 		Short: "Print a launch as a short Markdown report",
-		Long: "Print a launch as a short Markdown report: the counts, the first " + strconv.Itoa(launchreport.MaxTests) + " failed tests with their browsers, and the link.\n" +
+		Long: "Print a launch as a short Markdown report: the counts, the first " + strconv.Itoa(launchreport.MaxTests) + " failed tests with their browsers, and links to them in Qualflare.\n" +
 			"It has no error texts, because they can hold private data.\n\n" +
 			"Each failed test is compared with its own last results on another branch, in the same browser, so\n" +
 			"you can see which failures are new. In a pull request job of GitHub Actions that is the branch the\n" +
@@ -99,7 +100,7 @@ func (c *CLI) runLaunchSummary(ctx context.Context, seq, branch string, comment 
 		label = strings.TrimPrefix(label+" / "+name, " / ")
 	}
 	if label != "" {
-		body += "\n" + launchreport.Code(label) + "\n"
+		body += "\n" + launchreport.Link(launchreport.Code(label), ciRunURL(config.DetectCIRun(os.Getenv, os.ReadFile))) + "\n"
 	}
 	commentCtx, cancelComment := context.WithTimeout(ctx, commentTimeout)
 	defer cancelComment()
@@ -115,6 +116,14 @@ func (c *CLI) runLaunchSummary(ctx context.Context, seq, branch string, comment 
 		c.printInfo("Commented on pull request #%d.", job.PullRequest())
 	}
 	return nil
+}
+
+// ciRunURL is the page of the run's attempt, "" outside of GitHub Actions.
+func ciRunURL(run domain.CIRun) string {
+	if run.URL == "" || run.Attempt == "" {
+		return run.URL
+	}
+	return run.URL + "/attempts/" + run.Attempt
 }
 
 // warnJob warns on stderr, in the form GitHub Actions shows on the run's page when it runs there.

@@ -45,12 +45,13 @@ func (l Launch) Failing() int64 {
 // The error text is left out on purpose. It may hold a secret, and GitHub masks secrets
 // in logs but not in comments.
 type Failure struct {
-	CaseSeq   int64    `json:"caseSeq"`
-	SuiteName string   `json:"suiteName"`
-	CaseName  string   `json:"caseName"`
-	Browser   string   `json:"browser"`
-	PassedIn  []string `json:"passedIn"`
-	History   *History `json:"history"`
+	CaseSeq    int64    `json:"caseSeq"`
+	CaseRunSeq int64    `json:"caseRunSeq"`
+	SuiteName  string   `json:"suiteName"`
+	CaseName   string   `json:"caseName"`
+	Browser    string   `json:"browser"`
+	PassedIn   []string `json:"passedIn"`
+	History    *History `json:"history"`
 }
 
 // History is how the test did before on the branch the launch is compared with, in the same
@@ -102,7 +103,9 @@ func (h *History) String() string {
 
 // failedTest is one test with every browser it failed in.
 type failedTest struct {
-	name     string
+	name string
+	// url opens the failed result that decides the verdict, "" when there is no address.
+	url      string
 	failedIn []string
 	passedIn []string
 	results  int64
@@ -125,8 +128,16 @@ func Markdown(l Launch, failures []Failure, commit, branch string) string {
 	failing := l.Failing()
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "**Qualflare: %s%s** · %s\n", headline(l), newFailures(l, failures, branch), launchLink(l))
-	tests := group(failures)
+	fmt.Fprintf(&b, "%s**Qualflare: %s%s**", mark(l), headline(l), newFailures(l, failures, branch))
+	if counts := counts(l); counts != "" {
+		b.WriteString(" · " + counts)
+	}
+	if commit != "" {
+		runes := []rune(commit)
+		b.WriteString(" · commit " + Code(string(runes[:min(len(runes), shortCommit)])))
+	}
+	b.WriteString(" · " + launchLink(l) + "\n")
+	tests := group(l, failures)
 	if branch != "" {
 		slices.SortStableFunc(tests, func(a, b failedTest) int { return int(a.verdict - b.verdict) })
 	}
@@ -140,9 +151,6 @@ func Markdown(l Launch, failures []Failure, commit, branch string) string {
 		if more := failing - shown; more > 0 {
 			fmt.Fprintf(&b, "\nand %s\n", plural(more, "more failure"))
 		}
-	}
-	if details := details(l, commit); details != "" {
-		b.WriteString("\n" + details + "\n")
 	}
 	return b.String()
 }
@@ -173,6 +181,17 @@ func newFailures(l Launch, failures []Failure, branch string) string {
 	return ""
 }
 
+// mark lets the reader see the outcome before reading. Without a test there is none.
+func mark(l Launch) string {
+	switch {
+	case l.Failing() > 0:
+		return "❌ "
+	case l.TotalCount > 0:
+		return "✅ "
+	}
+	return ""
+}
+
 func headline(l Launch) string {
 	switch failing := l.Failing(); {
 	case l.TotalCount == 0:
@@ -186,9 +205,9 @@ func headline(l Launch) string {
 	}
 }
 
-func details(l Launch, commit string) string {
+func counts(l Launch) string {
 	var counts []string
-	// "48 tests passed" needs no second line saying 48 passed.
+	// "48 tests passed" needs no "48 passed" after it.
 	if l.PassedCount != l.TotalCount {
 		counts = append(counts, fmt.Sprintf("%d passed", l.PassedCount))
 	}
@@ -198,15 +217,7 @@ func details(l Launch, commit string) string {
 	if l.FlakyCount > 0 {
 		counts = append(counts, fmt.Sprintf("%d flaky", l.FlakyCount))
 	}
-	var parts []string
-	if len(counts) > 0 {
-		parts = append(parts, strings.Join(counts, ", "))
-	}
-	if commit != "" {
-		runes := []rune(commit)
-		parts = append(parts, "commit "+Code(string(runes[:min(len(runes), shortCommit)])))
-	}
-	return strings.Join(parts, " · ")
+	return strings.Join(counts, ", ")
 }
 
 func plural(n int64, noun string) string {
@@ -217,15 +228,37 @@ func plural(n int64, noun string) string {
 }
 
 func launchLink(l Launch) string {
-	u, err := url.Parse(l.URL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || strings.ContainsAny(l.URL, " <>()\\\r\n\t") {
+	if !linkable(l.URL) {
 		return fmt.Sprintf("launch #%d", l.Seq)
 	}
-	return fmt.Sprintf("[Open launch #%d](%s)", l.Seq, l.URL)
+	return Link(fmt.Sprintf("Open launch #%d", l.Seq), l.URL)
+}
+
+// resultURL opens one result of the launch in the app, "" when the launch's own address isn't
+// the app's: the API sends no address for a result.
+func resultURL(l Launch, caseRunSeq int64) string {
+	page, ok := strings.CutSuffix(l.URL, fmt.Sprintf("?p=launch&p.seq=%d", l.Seq))
+	if !ok || caseRunSeq <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s?p=case-run&p.seq=%d&p.launch=%d", page, caseRunSeq, l.Seq)
+}
+
+// Link is text alone when the address is none, or could end the link early.
+func Link(text, address string) string {
+	if !linkable(address) {
+		return text
+	}
+	return "[" + text + "](" + address + ")"
+}
+
+func linkable(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && !strings.ContainsAny(address, " |<>()\\\r\n\t")
 }
 
 // group joins the results of one test, in the order the tests first appear.
-func group(failures []Failure) []failedTest {
+func group(l Launch, failures []Failure) []failedTest {
 	type key struct {
 		seq         int64
 		suite, name string
@@ -241,7 +274,9 @@ func group(failures []Failure) []failedTest {
 			tests = append(tests, failedTest{name: testName(f), passedIn: f.PassedIn, verdict: alsoFails})
 		}
 		tests[i].results++
-		tests[i].verdict = min(tests[i].verdict, f.History.verdict())
+		if v := f.History.verdict(); tests[i].results == 1 || v < tests[i].verdict {
+			tests[i].verdict, tests[i].url = v, resultURL(l, f.CaseRunSeq)
+		}
 		if h := (browserHistory{f.Browser, f.History.String()}); !slices.Contains(tests[i].before, h) {
 			tests[i].before = append(tests[i].before, h)
 		}
@@ -261,8 +296,18 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+// fillerSuites are the names the parsers give the suite of a report that has none. They say
+// nothing about the test.
+var fillerSuites = map[string]bool{
+	"CTRF Test Results": true, "Cucumber Features": true, "Cypress Test Results": true, "Empty Suite": true,
+	"Flutter Tests": true, "Go Tests": true, "JUnit Test Results": true, "Jest Test Results": true,
+	"Karate Test Results": true, "Mocha Test Results": true, "Newman Test Results": true,
+	"PHPUnit Test Results": true, "Playwright Test Results": true, "Qualflare Test Results": true,
+	"RSpec Test Results": true, "Selenium Test Results": true, "TestCafe Test Results": true, "XCTest Results": true,
+}
+
 func testName(f Failure) string {
-	if f.SuiteName == "" || f.CaseName == f.SuiteName || strings.HasPrefix(f.CaseName, f.SuiteName+" › ") {
+	if f.SuiteName == "" || fillerSuites[f.SuiteName] || f.CaseName == f.SuiteName || strings.HasPrefix(f.CaseName, f.SuiteName+" › ") {
 		return f.CaseName
 	}
 	return f.SuiteName + " › " + f.CaseName
@@ -277,7 +322,7 @@ func writeTable(b *strings.Builder, tests []failedTest, branch string) {
 	}
 	if !browsers && branch == "" {
 		for _, t := range tests {
-			fmt.Fprintf(b, "- %s\n", Code(t.name))
+			fmt.Fprintf(b, "- %s\n", Link(Code(t.name), t.url))
 		}
 		return
 	}
@@ -298,7 +343,8 @@ func writeTable(b *strings.Builder, tests []failedTest, branch string) {
 				passed = append(passed, p)
 			}
 		}
-		row := []string{Code(t.name)}
+		// Nothing in a code span can end the link around it.
+		row := []string{Link(Code(t.name), t.url)}
 		if browsers {
 			row = append(row, codeList(t.failedIn), codeList(passed))
 		}

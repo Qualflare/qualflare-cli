@@ -55,8 +55,8 @@ func noGitHub() map[string]string {
 
 func TestLaunchSummary_PrintsMarkdown(t *testing.T) {
 	res := runQF(t, launchAPI("webkit", 1), noGitHub(), "launch", "summary", "88")
-	const want = "**Qualflare: 1 of 50 tests failed** · [Open launch #88](https://app.example.com/l/88)\n\n" +
-		"| Failed test | Failed in | Passed in |\n|---|---|---|\n| `checkout` | `webkit` | – |\n\n49 passed · commit `mergesh`\n"
+	const want = "❌ **Qualflare: 1 of 50 tests failed** · 49 passed · commit `mergesh` · [Open launch #88](https://app.example.com/l/88)\n\n" +
+		"| Failed test | Failed in | Passed in |\n|---|---|---|\n| `checkout` | `webkit` | – |\n"
 	if res.exit != exitOK || res.stdout != want {
 		t.Fatalf("exit %d, stdout:\n%s\nwant:\n%s\nstderr: %s", res.exit, res.stdout, want, res.stderr)
 	}
@@ -75,16 +75,19 @@ func TestLaunchSummary_CommentsOnThePullRequest(t *testing.T) {
 	env := actionsJob(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			b, _ := io.ReadAll(r.Body)
-			posted = string(b)
+			var in struct{ Body string }
+			_ = json.Unmarshal(b, &in)
+			posted = in.Body
 			w.WriteHeader(http.StatusCreated)
 		}
 		_, _ = w.Write([]byte(`[]`))
 	})
+	env["GITHUB_SERVER_URL"], env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"] = "https://github.com", "123", "2"
 	res := runQF(t, launchAPI("", 1), env, "launch", "summary", "88", "--github-comment", "--comment-name", "ubuntu")
 	if res.exit != exitOK || !strings.Contains(res.stderr, "Commented on pull request #12.") {
 		t.Fatalf("exit %d, stderr: %s", res.exit, res.stderr)
 	}
-	for _, want := range []string{"1 of 50 tests failed", "`checkout`", "commit `headsha`", "`CI / e2e / ubuntu`"} {
+	for _, want := range []string{"1 of 50 tests failed", "`checkout`", "commit `headsha`", "[`CI / e2e / ubuntu`](https://github.com/acme/shop/actions/runs/123/attempts/2)"} {
 		if !strings.Contains(posted, want) {
 			t.Errorf("the comment lacks %q:\n%s", want, posted)
 		}
@@ -98,7 +101,7 @@ func TestLaunchSummary_CommentsOnThePullRequest(t *testing.T) {
 func TestLaunchSummary_CommentProblemIsAWarning(t *testing.T) {
 	env := actionsJob(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
 	res := runQF(t, launchAPI("", 1), env, "launch", "summary", "88", "--github-comment")
-	if res.exit != exitOK || !strings.HasPrefix(res.stdout, "**Qualflare:") {
+	if res.exit != exitOK || !strings.HasPrefix(res.stdout, "❌ **Qualflare:") {
 		t.Fatalf("exit %d, stdout: %s", res.exit, res.stdout)
 	}
 	if !strings.Contains(res.stderr, "::warning title=Qualflare::") || !strings.Contains(res.stderr, "pull-requests: write") {
