@@ -214,7 +214,8 @@ qf myapp overview --days 28
 and its file and line when the report recorded them.
 
 `launch summary 12` is the exception to JSON: it prints a short Markdown report with the counts, the first
-10 failed tests, their browsers and the link. It has no error texts, because they can hold private data.
+10 failed tests with their browsers, and links to them in Qualflare. It has no error texts, because they can
+hold private data.
 
 It also says which failures are new. Each failed test is compared with its own last 10 results on another
 branch, in the same browser:

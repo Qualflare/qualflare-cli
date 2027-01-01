@@ -13,10 +13,10 @@ var (
 	pullRequestRef   = regexp.MustCompile(`^refs/pull/([1-9][0-9]*)/`)
 )
 
-// detectCIRun reads the run this command runs in, so that a report of any format can lead
+// DetectCIRun reads the run this command runs in, so that a report of any format can lead
 // back to it and to its pull request. Only GitHub Actions on github.com: that is where
 // Qualflare comments on a pull request, and other servers address their runs differently.
-func detectCIRun(env func(string) string, readFile func(string) ([]byte, error)) domain.CIRun {
+func DetectCIRun(env func(string) string, readFile func(string) ([]byte, error)) domain.CIRun {
 	repo, id := env("GITHUB_REPOSITORY"), env("GITHUB_RUN_ID")
 	if env("GITHUB_ACTIONS") != "true" || env("GITHUB_SERVER_URL") != "https://github.com" ||
 		!githubRepository.MatchString(repo) || !positiveNumber.MatchString(id) {

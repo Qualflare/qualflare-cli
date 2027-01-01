@@ -41,7 +41,7 @@ func TestDetectCIRun(t *testing.T) {
 				}
 				return actions[k]
 			}
-			got := detectCIRun(env, func(path string) ([]byte, error) {
+			got := DetectCIRun(env, func(path string) ([]byte, error) {
 				if path != "event.json" {
 					return nil, errors.New("no file")
 				}

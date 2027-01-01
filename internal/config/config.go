@@ -293,7 +293,7 @@ func (c *Config) DetectGit() {
 			return git.CommitMessage(ctx, sha)
 		}, c.Commit)
 	}
-	c.CIRun = detectCIRun(os.Getenv, os.ReadFile)
+	c.CIRun = DetectCIRun(os.Getenv, os.ReadFile)
 }
 
 // SetAPIKey sets the API key
