@@ -37,13 +37,21 @@ jobs:
       - name: Run tests
         run: go test -v -race ./...
 
+      # A flaw can become known after the last check of the code, so ask again on the day of the release.
+      - name: No known flaws
+        run: |
+          go -C tools install golang.org/x/vuln/cmd/govulncheck
+          for system in linux darwin windows; do
+            echo "$system"; GOOS=$system govulncheck ./...
+          done
+
       # HELD AT v3 DELIBERATELY -- do not merge a v4 bump on its own.
       # cosign-installer v4 installs Cosign v3, and Cosign v3 requires `--bundle`
-      # on `sign-blob`. .goreleaser.yml signs the checksum file with
+      # on `sign-blob`. scripts/sign-checksums.sh signs the checksum file with
       # `sign-blob --output-signature --output-certificate`, so the installer bump
       # alone breaks signing -- and only on a tag push, which no PR check exercises.
-      # Moving to v4 means migrating that block to bundles and accepting that
-      # releases publish a .bundle instead of the .sig/.pem pair people verify today.
+      # Moving to v4 means migrating that script to bundles, and still publishing the
+      # .sig/.pem pair: the GitHub action refuses a release without it.
       - name: Install cosign
         uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
 
