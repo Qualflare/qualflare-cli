@@ -1096,6 +1096,7 @@ func (s *ReportService) createReport(testSuites []domain.Suite, framework domain
 		CIBuildNumber: ci.buildNumber,
 		CIRunURL:      ci.runURL,
 		CIPRNumber:    ci.prNumber,
+		CIJob:         ci.job,
 		Metadata: domain.Metadata{
 			Version:   s.config.GetCLIVersion(),
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
@@ -1112,6 +1113,7 @@ type ciMetadata struct {
 	buildNumber string
 	runURL      string
 	prNumber    *int32
+	job         string
 }
 
 // namesCI reports whether a file of the upload brought CI details of its own. Files that
@@ -1145,6 +1147,7 @@ func (ci *ciMetadata) fillFrom(run domain.CIRun) {
 	if ci.prNumber == nil && run.PRNumber > 0 {
 		ci.prNumber = &run.PRNumber
 	}
+	ci.job = run.Job
 }
 
 // takeCIMetadata lifts the CI properties a passthrough parser recorded out of the

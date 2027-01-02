@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"qualflare-cli/internal/adapters/parsers/factory"
@@ -19,7 +20,7 @@ func TestLaunchCI_FilledFromTheRunOfTheUpload(t *testing.T) {
 		return `{"framework":"maestro","metadata":{"reporterVersion":"0.1.0"},` + ci +
 			`"suites":[{"name":"flows","cases":[{"name":"a","status":"passed","duration":1}]}]}`
 	}
-	rerun := domain.CIRun{URL: run, Attempt: "2", PRNumber: 27}
+	rerun := domain.CIRun{URL: run, Attempt: "2", PRNumber: 27, Job: "e2e (webkit)"}
 	for name, tc := range map[string]struct {
 		files map[string]string
 		run   domain.CIRun
@@ -58,6 +59,13 @@ func TestLaunchCI_FilledFromTheRunOfTheUpload(t *testing.T) {
 			}
 			if got, want := fmt.Sprint(launch.CIRunURL, " ", pr), fmt.Sprint(tc.url, " ", tc.pr); got != want {
 				t.Errorf("got %q, want %q", got, want)
+			}
+			job := ""
+			if strings.TrimSuffix(strings.TrimSuffix(tc.url, "/attempts/1"), "/attempts/2") == tc.run.URL {
+				job = tc.run.Job
+			}
+			if launch.CIJob != job {
+				t.Errorf("job = %q, want %q: only a launch of the run it is uploaded from has its job", launch.CIJob, job)
 			}
 		})
 	}

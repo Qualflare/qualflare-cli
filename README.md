@@ -450,7 +450,8 @@ Key environment variables:
 | `QF_API_URL` | Override the API endpoint (`https`, or `http` on loopback) |
 | `QF_VERBOSE` | Set to `true` for debug request/response logging |
 | `QF_BRANCH` / `QF_COMMIT` | Git context (auto-detected from common CI vars if unset) |
-| `GITHUB_*` | In a GitHub Actions job on github.com, `collect` sends the address of the workflow run and the number of its pull request with every report format, so the launch leads back to them. A report that names another run keeps its own |
+| `GITHUB_*` | In a GitHub Actions job on github.com, `collect` sends the address of the workflow run and the number of its pull request with every report format, so the launch leads back to them. A report that names another run keeps its own. The job's id goes with it, and the pull request comment names the job beside each launch |
+| `QF_JOB_NAME` | Name of the GitHub Actions job, instead of its id. All jobs of a matrix have the same id, so set it there, for example `e2e (${{ matrix.browser }})`. [Qualflare's action](https://github.com/Qualflare/qualflare-action) needs no such line: it passes the matrix itself |
 | `QF_COMMIT_MESSAGE` | Commit message used to name the launch by its subject line. If unset it is detected from CI variables, GitHub's event file or git; pull-request builds use the request's title where the CI provides one, otherwise nothing is sent |
 | `QF_NO_COMMIT_MESSAGE` | Set to `true` or `1` to send no commit message at all, even if `QF_COMMIT_MESSAGE` is set |
 | `QF_WARN_ON_PLAN_LIMIT` | Set to `true` or `1` to warn instead of failing when a plan limit refuses the upload. See [Keeping CI green at a plan limit](#keeping-ci-green-at-a-plan-limit). |
