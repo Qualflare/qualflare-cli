@@ -50,19 +50,19 @@ checksum:
 # Supply-chain integrity (SEC-02): a CycloneDX SBOM per archive, and a keyless
 # (Sigstore/Fulcio) cosign signature over the checksums file so downloads can be
 # verified. Requires syft + cosign on the runner and `id-token: write` in CI.
+# The GitHub action refuses a qf without the .sig and .pem files, so they must stay.
 sboms:
   - artifacts: archive
 
 signs:
-  - cmd: cosign
+  - cmd: scripts/sign-checksums.sh
     signature: "${artifact}.sig"
     certificate: "${artifact}.pem"
     args:
-      - sign-blob
-      - "--output-signature=${signature}"
-      - "--output-certificate=${certificate}"
-      - "--yes"
       - "${artifact}"
+      - "${signature}"
+      - "${certificate}"
+      - "{{ .Version }}"
     artifacts: checksum
     output: true
 
