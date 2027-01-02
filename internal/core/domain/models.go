@@ -285,6 +285,7 @@ type CIRun struct {
 	URL      string // without the attempt
 	Attempt  string // "2" for the first re-run, "" for the first attempt
 	PRNumber int32  // 0 when the run is not for a pull request
+	Job      string // e2e (webkit)
 }
 
 // Launch represents the complete test launch/run
@@ -319,6 +320,8 @@ type Launch struct {
 	CIBuildNumber string `json:"ciBuildNumber,omitempty"`
 	CIRunURL      string `json:"ciRunUrl,omitempty"`
 	CIPRNumber    *int32 `json:"ciPrNumber,omitempty"`
+	// CIJob is the job of that run. No report names one. The server cuts a long name.
+	CIJob string `json:"ciJob,omitempty"`
 
 	// Metadata
 	Metadata Metadata `json:"metadata,omitempty"`
